@@ -28,6 +28,10 @@ const UpdatePartnerSchema = z.object({
   notes: z.string().max(500).optional(),
 });
 
+const DeletePartnerSchema = z.object({
+  partnerId: z.string().uuid('Identifiant partenaire invalide.'),
+});
+
 /**
  * POST /api/admin/partners
  * Crée une nouvelle agence partenaire.
@@ -141,6 +145,57 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ success: true, partner: data });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Erreur mise à jour partenaire.';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+/**
+ * DELETE /api/admin/partners
+ * Supprime définitivement une agence partenaire et révoque ses codes prépayés non utilisés.
+ */
+export async function DELETE(request: NextRequest) {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: 'Non authentifié.' }, { status: 401 });
+    }
+
+    const { isAdmin } = await checkAdminStatus(supabase, user);
+    if (!isAdmin) {
+      return NextResponse.json({ error: 'Accès administrateur requis.' }, { status: 403 });
+    }
+
+    const body = await request.json();
+    const parsed = DeletePartnerSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.errors[0]?.message || 'Identifiant partenaire invalide.' },
+        { status: 400 }
+      );
+    }
+
+    const { data, error } = await supabase.rpc('admin_delete_partner', {
+      p_partner_id: parsed.data.partnerId,
+    });
+
+    if (error) {
+      const msg = error.message || '';
+      if (msg.includes('Could not find the function') || error.code === 'PGRST202') {
+        return NextResponse.json(
+          { error: 'Exécutez le script SQL 007_admin_delete_partner.sql dans Supabase pour activer la suppression.' },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    return NextResponse.json(data || { success: true });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erreur suppression partenaire.';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -23,8 +23,9 @@ import {
   PlayCircle,
   MessageCircle,
   Calculator,
-  Database,
-  ArrowUpRight,
+  Trash2,
+  AlertTriangle,
+  ArrowLeft,
 } from 'lucide-react';
 import { PRICING_PACKS } from '@/config/pricing';
 import {
@@ -141,11 +142,12 @@ const fmtDate = (iso: string | null) => {
 export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
-  const [schemaReady, setSchemaReady] = useState(true);
   const [userEmail, setUserEmail] = useState('');
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [partnerToDelete, setPartnerToDelete] = useState<PartnerRow | null>(null);
+  const [deletingPartner, setDeletingPartner] = useState(false);
 
   // Données Admin
   const [kpis, setKpis] = useState<AdminKPIs | null>(null);
@@ -215,7 +217,6 @@ export default function AdminDashboardPage() {
       const res = await fetch('/api/admin/overview', { cache: 'no-store' });
       const data = await res.json();
       setUserEmail(data.userEmail || '');
-      setSchemaReady(data.schemaReady !== false);
 
       if (res.ok && data.authorized) {
         setAuthorized(true);
@@ -293,6 +294,34 @@ export default function AdminDashboardPage() {
       await loadData();
     } catch {
       showToast('error', 'Erreur réseau.');
+    }
+  };
+
+  const handleConfirmDeletePartner = async () => {
+    if (!partnerToDelete) return;
+    setDeletingPartner(true);
+    try {
+      const res = await fetch('/api/admin/partners', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partnerId: partnerToDelete.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Impossible de supprimer cette agence.');
+        return;
+      }
+      const revoked = Number(data.revoked_vouchers_count || 0);
+      showToast(
+        'success',
+        `Agence "${partnerToDelete.agency_name}" supprimée${revoked > 0 ? ` (${revoked} code(s) non utilisé(s) révoqué(s))` : ''}.`
+      );
+      setPartnerToDelete(null);
+      await loadData();
+    } catch {
+      showToast('error', 'Erreur réseau lors de la suppression.');
+    } finally {
+      setDeletingPartner(false);
     }
   };
 
@@ -424,83 +453,31 @@ export default function AdminDashboardPage() {
             <p className="text-sm font-medium">Chargement du Portail Administrateur...</p>
           </div>
         ) : !authorized ? (
-          /* Écran d'activation guidée (si migration SQL non lancée ou e-mail pas encore autorisé) */
-          <div className="max-w-2xl mx-auto py-8 space-y-6">
-            <div className="p-6 sm:p-8 rounded-3xl bg-[#0D121F] border border-amber-500/30 shadow-2xl space-y-5">
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
-                  {schemaReady ? <Shield className="w-6 h-6" /> : <Database className="w-6 h-6" />}
-                </div>
-                <div>
-                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold mb-1.5">
-                    {schemaReady ? 'Accès Administrateur Protégé' : 'Initialisation Base de Données'}
-                  </span>
-                  <h1 className="text-xl sm:text-2xl font-black text-white">
-                    {schemaReady
-                      ? 'Autoriser votre compte Administrateur'
-                      : 'Activez le module Partenaires & Admin dans Supabase'}
-                  </h1>
-                  <p className="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
-                    Vous êtes actuellement connecté(e) avec <strong className="text-white">{userEmail || 'votre compte'}</strong>.
-                    Pour votre sécurité, seul un e-mail enregistré dans <code className="text-amber-300">public.app_admins</code> peut accéder à cet espace.
-                  </p>
-                </div>
+          /* Écran 403 strict et sobre — aucune information technique exposée aux non-admins */
+          <div className="max-w-lg mx-auto py-16">
+            <div className="p-7 sm:p-8 rounded-3xl bg-[#0D121F] border border-white/10 shadow-2xl text-center space-y-5">
+              <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+                <Shield className="w-7 h-7" />
               </div>
-
-              <div className="space-y-3 pt-2">
-                {!schemaReady && (
-                  <div className="p-4 rounded-2xl bg-[#05070E] border border-white/10 space-y-1.5">
-                    <p className="text-xs font-bold text-white">Étape 1 : Exécuter le script SQL dans Supabase</p>
-                    <p className="text-xs text-slate-400 leading-relaxed">
-                      Ouvrez votre <strong>SQL Editor Supabase</strong> et exécutez le fichier{' '}
-                      <code className="text-[#38BDF8]">supabase/migrations/006_partner_affiliate_and_admin_system.sql</code>.
-                    </p>
-                  </div>
-                )}
-
-                <div className="p-4 rounded-2xl bg-[#05070E] border border-white/10 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-white">
-                      {schemaReady ? 'Commande SQL d\'activation (1 clic dans Supabase SQL Editor) :' : 'Étape 2 : Autoriser votre adresse e-mail admin :'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copyText(
-                          `INSERT INTO public.app_admins (email) VALUES ('${userEmail || 'votre-email@exemple.com'}') ON CONFLICT DO NOTHING;`,
-                          'admin_sql'
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-bold transition cursor-pointer"
-                    >
-                      {copiedKey === 'admin_sql' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedKey === 'admin_sql' ? 'Copié !' : 'Copier SQL'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3 rounded-xl bg-slate-950 border border-white/10 text-[11px] text-emerald-300 font-mono overflow-x-auto">
-                    {`INSERT INTO public.app_admins (email) VALUES ('${userEmail || 'votre-email@exemple.com'}') ON CONFLICT DO NOTHING;`}
-                  </pre>
-                </div>
+              <div className="space-y-2">
+                <span className="inline-block px-3 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[11px] font-bold">
+                  Accès Restreint
+                </span>
+                <h1 className="text-xl sm:text-2xl font-black text-white">
+                  Espace réservé à l&apos;administration
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                  Votre compte ({userEmail || 'utilisateur'}) ne dispose pas des droits d&apos;administration nécessaires pour consulter cette page.
+                </p>
               </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <a
-                  href="https://supabase.com/dashboard/project/cbaavribyfscrcxvzxxt/sql/new"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs transition"
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs transition"
                 >
-                  <span>Ouvrir Supabase SQL Editor</span>
-                  <ArrowUpRight className="w-4 h-4" />
-                </a>
-                <button
-                  type="button"
-                  onClick={loadData}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs transition cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Vérifier mon accès</span>
-                </button>
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Retour au tableau de bord</span>
+                </Link>
               </div>
             </div>
           </div>
@@ -930,6 +907,16 @@ export default function AdminDashboardPage() {
                                     <span>Réactiver</span>
                                   </>
                                 )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPartnerToDelete(p)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-semibold text-rose-300 cursor-pointer"
+                                title="Supprimer définitivement cette agence"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Supprimer</span>
                               </button>
                             </div>
                           </div>
@@ -1406,6 +1393,68 @@ export default function AdminDashboardPage() {
           </>
         )}
       </main>
+
+      {/* Modal de confirmation de suppression d'une agence partenaire */}
+      {partnerToDelete && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !deletingPartner && setPartnerToDelete(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-[#0D121F] border border-rose-500/35 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white">Supprimer cette agence ?</h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  Vous êtes sur le point de supprimer définitivement{' '}
+                  <strong className="text-white">{partnerToDelete.agency_name}</strong> (
+                  <span className="font-mono text-rose-300">{partnerToDelete.partner_code}</span>).
+                </p>
+              </div>
+            </div>
+
+            {partnerToDelete.vouchers_total - partnerToDelete.vouchers_redeemed > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                <strong>{partnerToDelete.vouchers_total - partnerToDelete.vouchers_redeemed} code(s) prépayé(s)</strong> non encore utilisés seront automatiquement révoqués.
+              </div>
+            )}
+
+            {partnerToDelete.sales_count > 0 && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200 leading-relaxed">
+                <strong>Alerte comptable :</strong> cette agence a déjà généré{' '}
+                <strong>{partnerToDelete.sales_count} vente(s)</strong> ({fmtCFA(partnerToDelete.gross_revenue_cfa)}).
+                Pour conserver cet historique dans vos chiffres d&apos;affaires, nous vous recommandons plutôt de cliquer sur{' '}
+                <strong>« Pause »</strong>.
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={deletingPartner}
+                onClick={() => setPartnerToDelete(null)}
+                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deletingPartner}
+                onClick={handleConfirmDeletePartner}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {deletingPartner ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                <span>Supprimer définitivement</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
