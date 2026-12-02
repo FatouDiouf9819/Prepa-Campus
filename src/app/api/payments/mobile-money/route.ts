@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { MobileMoneyPaymentSchema, getPackDetails, getOperatorDetails, sanitizePhoneNumber } from '@/lib/validations/payment';
 import { PRICING_PACKS, SUPPORTED_OPERATORS } from '@/config/pricing';
+import { normalizePartnerCode, PARTNER_COOKIE_NAME } from '@/lib/partners/config';
 
 /**
  * GET /api/payments/mobile-money
@@ -46,7 +47,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: firstError }, { status: 400 });
     }
 
-    const { packId, operatorId, phoneNumber } = validation.data;
+    const { packId, operatorId, phoneNumber, partnerCode: bodyPartnerCode } = validation.data;
 
     const pack = getPackDetails(packId);
     if (!pack || pack.priceCFA <= 0) {
@@ -66,6 +67,36 @@ export async function POST(request: NextRequest) {
 
     const cleanPhone = sanitizePhoneNumber(phoneNumber);
     const transactionReference = `PC-MM-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+    // Attribution & Commission Partenaire (calcul automatique +1 crédit bonus sur Pack Réussite/Intensif)
+    let bonusCredits = 0;
+    let partnerAttribution: { agencyName: string; partnerCode: string; bonusCredits: number } | null = null;
+    try {
+      const cookieRef = request.cookies?.get?.(PARTNER_COOKIE_NAME)?.value || '';
+      const resolvedPartnerCode = normalizePartnerCode(bodyPartnerCode || cookieRef);
+      if (typeof supabase.rpc === 'function') {
+        const { data: saleResult } = await supabase.rpc('record_partner_sale', {
+          p_partner_code: resolvedPartnerCode || null,
+          p_transaction_ref: transactionReference,
+          p_pack_id: pack.id,
+          p_pack_name: pack.name,
+          p_gross_amount_cfa: pack.priceCFA,
+          p_credits_base: pack.credits,
+        });
+        if (saleResult && saleResult.attributed) {
+          bonusCredits = Number(saleResult.bonus_credits || 0);
+          partnerAttribution = {
+            agencyName: saleResult.agency_name || '',
+            partnerCode: saleResult.partner_code || resolvedPartnerCode,
+            bonusCredits,
+          };
+        }
+      }
+    } catch {
+      // Non bloquant si la migration partenaire n'est pas encore exécutée
+    }
+
+    const totalCreditsToAdd = pack.credits + bonusCredits;
 
     // Récupérer le solde actuel de l'étudiant avec repli résilient
     let previousBalance = 1;
@@ -87,7 +118,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const newBalance = previousBalance + pack.credits;
+    const newBalance = previousBalance + totalCreditsToAdd;
 
     const grantsPremium = pack.id === 'pack_reussite' || pack.id === 'pack_intensif';
     const hasPremiumAccess = Boolean(user.user_metadata?.has_premium_questions) || grantsPremium;
@@ -198,12 +229,16 @@ export async function POST(request: NextRequest) {
         flag: operator.flag,
       },
       phoneNumber: cleanPhone,
-      creditedAmount: pack.credits,
+      creditedAmount: totalCreditsToAdd,
+      bonusCredits,
+      partnerAttribution,
       previousBalance,
       newBalance,
       hasPremiumQuestions: hasPremiumAccess,
       hasPremiumAccess,
-      message: `Paiement Mobile Money validé avec succès ! ${pack.credits} simulation(s) ajoutée(s) à votre solde.`,
+      message: bonusCredits > 0
+        ? `Paiement Mobile Money validé ! ${pack.credits} simulation(s) + ${bonusCredits} simulation bonus partenaire ajoutées à votre solde.`
+        : `Paiement Mobile Money validé avec succès ! ${pack.credits} simulation(s) ajoutée(s) à votre solde.`,
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Erreur interne du serveur de paiement.';

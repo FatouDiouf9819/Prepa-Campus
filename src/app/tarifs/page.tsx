@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Navbar } from '@/components/navigation/Navbar';
 import { MobileMoneyModal } from '@/components/payments/MobileMoneyModal';
+import { VoucherRedeemCard } from '@/components/payments/VoucherRedeemCard';
 import { PRICING_PACKS } from '@/config/pricing';
 import { useLanguage } from '@/lib/i18n/LanguageContext';
 import { createClient } from '@/lib/supabase/client';
@@ -281,6 +282,33 @@ export default function TarifsPage() {
                 ? 'Connexion sécurisée SSL 256 bits. Vos crédits sont activés immédiatement après validation.' 
                 : '256-bit SSL encrypted checkout. Your credits are unlocked immediately after payment.'}
             </span>
+          </div>
+        </div>
+
+        {/* Activation de Code Prépayé (Agence Partenaire) + Bannière B2B Agences */}
+        <div className="max-w-3xl mx-auto space-y-4">
+          <VoucherRedeemCard />
+
+          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-blue-600/15 via-[#0D121F] to-emerald-500/15 border border-blue-500/25 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="text-center sm:text-left">
+              <p className="text-xs sm:text-sm font-extrabold text-white">
+                {language === 'fr'
+                  ? 'Vous êtes une agence de voyage ou un cabinet Campus France ?'
+                  : 'Are you a travel or Campus France consulting agency?'}
+              </p>
+              <p className="text-xs text-slate-300 mt-0.5">
+                {language === 'fr'
+                  ? 'Rejoignez notre Programme Partenaire : 20% à 25% de commission ou achats de lots en gros.'
+                  : 'Join our Partner Program: 20% to 25% commission or wholesale credit bundles.'}
+              </p>
+            </div>
+            <Link
+              href="/partenaire"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold transition whitespace-nowrap shrink-0"
+            >
+              <span>{language === 'fr' ? 'Espace Partenaires' : 'Partner Portal'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
         </div>
 

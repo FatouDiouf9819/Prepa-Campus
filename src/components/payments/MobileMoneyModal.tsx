@@ -13,10 +13,14 @@ import {
   ShieldCheck,
   CreditCard,
   Lock,
-  Globe2
+  Globe2,
+  Ticket,
+  Tag
 } from 'lucide-react';
 import { PRICING_PACKS, SUPPORTED_OPERATORS } from '@/config/pricing';
 import { useLanguage } from '@/lib/i18n/LanguageContext';
+import { normalizePartnerCode, PARTNER_STORAGE_KEY } from '@/lib/partners/config';
+import { VoucherRedeemCard } from '@/components/payments/VoucherRedeemCard';
 
 export interface PaymentModalProps {
   isOpen: boolean;
@@ -35,16 +39,58 @@ export function MobileMoneyModal({
   const { language, t } = useLanguage();
   const isEn = language === 'en';
 
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'mobile_money'>('card');
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'mobile_money' | 'voucher'>('card');
   const [selectedPackId, setSelectedPackId] = useState<string>(defaultPackId);
   const [selectedOperatorId, setSelectedOperatorId] = useState<string>('wave_sn');
+
+  // Code partenaire / affiliation (pré-rempli automatiquement si arrivé via ?ref=CODE)
+  const [partnerCode, setPartnerCode] = useState('');
+  const [partnerInfo, setPartnerInfo] = useState<{
+    valid: boolean;
+    agencyName: string;
+    partnerCode: string;
+    bonusCreditsOnPack: number;
+  } | null>(null);
+  const [checkingPartner, setCheckingPartner] = useState(false);
 
   // Synchroniser le pack sélectionné quand defaultPackId change ou quand le modal s'ouvre
   useEffect(() => {
     if (defaultPackId) {
       setSelectedPackId(defaultPackId);
     }
+    if (isOpen && typeof window !== 'undefined') {
+      const stored = normalizePartnerCode(localStorage.getItem(PARTNER_STORAGE_KEY));
+      if (stored && !partnerCode) {
+        setPartnerCode(stored);
+      }
+    }
   }, [defaultPackId, isOpen]);
+
+  // Validation en direct du code partenaire saisi
+  useEffect(() => {
+    const clean = normalizePartnerCode(partnerCode);
+    if (clean.length < 3) {
+      setPartnerInfo(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setCheckingPartner(true);
+      try {
+        const res = await fetch(`/api/partners/validate?code=${encodeURIComponent(clean)}`);
+        const data = await res.json();
+        if (data?.valid) {
+          setPartnerInfo(data);
+        } else {
+          setPartnerInfo(null);
+        }
+      } catch {
+        setPartnerInfo(null);
+      } finally {
+        setCheckingPartner(false);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [partnerCode]);
 
   // États Mobile Money
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -160,6 +206,7 @@ export function MobileMoneyModal({
           cvc: cardCvc,
           cardExpiry,
           cardCvc,
+          partnerCode: normalizePartnerCode(partnerCode) || undefined,
         }),
       });
 
@@ -218,6 +265,7 @@ export function MobileMoneyModal({
           packId: currentPack.id,
           operatorId: currentOperator.id,
           phoneNumber: phoneNumber.trim(),
+          partnerCode: normalizePartnerCode(partnerCode) || undefined,
         }),
       });
 
@@ -345,33 +393,63 @@ export function MobileMoneyModal({
               </p>
             </div>
 
-            {/* Onglets Méthodes de Paiement (Carte vs Mobile Money) */}
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#05070E] rounded-2xl border border-white/10">
+            {/* Onglets Méthodes de Paiement (Carte vs Mobile Money vs Code Agence) */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#05070E] rounded-2xl border border-white/10">
               <button
                 type="button"
                 onClick={() => { setPaymentMethod('card'); setErrorMessage(null); }}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${paymentMethod === 'card'
+                className={`py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'card'
                   ? 'bg-[#0066FF] text-white shadow-xs'
                   : 'text-slate-400 hover:text-white'
                   }`}
               >
-                <CreditCard className="w-4 h-4" />
-                <span>{isEn ? 'Bank Card (Visa / MC)' : 'Carte Bancaire (Visa/MC)'}</span>
+                <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Card' : 'Carte'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setPaymentMethod('mobile_money'); setErrorMessage(null); }}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${paymentMethod === 'mobile_money'
+                className={`py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'mobile_money'
                   ? 'bg-[#0066FF] text-white shadow-xs'
                   : 'text-slate-400 hover:text-white'
                   }`}
               >
-                <Smartphone className="w-4 h-4" />
+                <Smartphone className="w-3.5 h-3.5 shrink-0" />
                 <span>Mobile Money</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setPaymentMethod('voucher'); setErrorMessage(null); }}
+                className={`py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${paymentMethod === 'voucher'
+                  ? 'bg-amber-500 text-slate-950 shadow-xs'
+                  : 'text-slate-400 hover:text-amber-300'
+                  }`}
+              >
+                <Ticket className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Agency Code' : 'Code Agence'}</span>
               </button>
             </div>
 
+            {paymentMethod === 'voucher' ? (
+              <div className="animate-in fade-in duration-150">
+                <VoucherRedeemCard
+                  compact
+                  onSuccess={(newBalance, creditsAdded) => {
+                    setSuccessData({
+                      credits: creditsAdded,
+                      newBalance,
+                      transactionId: 'VOUCHER_ACTIVATED',
+                      method: 'mobile_money',
+                      brandOrOperator: 'Code Prépayé Agence Partenaire',
+                    });
+                    onPaymentSuccess?.(newBalance);
+                  }}
+                />
+              </div>
+            ) : (
+              <>
             {errorMessage && (
               <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
@@ -387,6 +465,7 @@ export function MobileMoneyModal({
               <div className="grid grid-cols-3 gap-2.5">
                 {PRICING_PACKS.filter((p) => p.priceCFA > 0).map((pack) => {
                   const isSelected = pack.id === selectedPackId;
+                  const getsBonus = partnerInfo?.valid && (pack.id === 'pack_reussite' || pack.id === 'pack_intensif');
                   return (
                     <button
                       type="button"
@@ -405,6 +484,9 @@ export function MobileMoneyModal({
                       <div>
                         <div className="text-xs font-bold text-white leading-tight">
                           {pack.credits} Simu{pack.credits > 1 ? 's' : ''}
+                          {getsBonus && (
+                            <span className="text-emerald-400 ml-1">+{partnerInfo.bonusCreditsOnPack}</span>
+                          )}
                         </div>
                         <div className="text-xs text-[#38BDF8] font-extrabold mt-1">
                           {pack.priceCFA.toLocaleString('fr-FR')} F
@@ -417,6 +499,33 @@ export function MobileMoneyModal({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Champ optionnel Code Partenaire / Agence */}
+            <div className="p-3 rounded-2xl bg-[#121827]/90 border border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{isEn ? 'Partner / Agency Code (Optional)' : 'Code Partenaire / Agence (Optionnel)'}</span>
+                </label>
+                {checkingPartner && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />}
+              </div>
+              <input
+                type="text"
+                value={partnerCode}
+                onChange={(e) => setPartnerCode(e.target.value.toUpperCase())}
+                placeholder={isEn ? 'e.g. DAKAR20 (+1 free bonus simulation)' : 'Ex: DAKAR20 (+1 simulation bonus offerte)'}
+                maxLength={24}
+                className="w-full px-3 py-2 rounded-xl bg-[#05070E] border border-white/15 text-white text-xs font-mono uppercase focus:outline-none focus:border-emerald-400 placeholder:text-slate-500"
+              />
+              {partnerInfo?.valid && (
+                <p className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Partenaire officiel : <strong>{partnerInfo.agencyName}</strong> — +{partnerInfo.bonusCreditsOnPack} simulation bonus sur les packs Réussite &amp; Intensif !
+                  </span>
+                </p>
+              )}
             </div>
 
             {/* FORMULAIRE 1 : CARTE BANCAIRE (VISA / MASTERCARD) */}
@@ -641,6 +750,8 @@ export function MobileMoneyModal({
                   </button>
                 </div>
               </form>
+            )}
+              </>
             )}
           </div>
         )}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { CardPaymentSchema, getPackDetails } from '@/lib/validations/payment';
+import { normalizePartnerCode, PARTNER_COOKIE_NAME } from '@/lib/partners/config';
 
 /**
  * POST /api/payments/card
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: firstError }, { status: 400 });
     }
 
-    const { packId, cardNumber, cardHolder, expiry } = validation.data;
+    const { packId, cardNumber, cardHolder, expiry, partnerCode: bodyPartnerCode } = validation.data;
 
     const pack = getPackDetails(packId);
     if (!pack || pack.priceCFA <= 0) {
@@ -71,6 +72,36 @@ export async function POST(request: NextRequest) {
     const last4 = sanitizedCard.slice(-4) || '4242';
     const transactionReference = `CARD_${Date.now()}_${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
+    // Attribution & Commission Partenaire (calcul automatique +1 crédit bonus sur Pack Réussite/Intensif)
+    let bonusCredits = 0;
+    let partnerAttribution: { agencyName: string; partnerCode: string; bonusCredits: number } | null = null;
+    try {
+      const cookieRef = request.cookies?.get?.(PARTNER_COOKIE_NAME)?.value || '';
+      const resolvedPartnerCode = normalizePartnerCode(bodyPartnerCode || cookieRef);
+      if (typeof supabase.rpc === 'function') {
+        const { data: saleResult } = await supabase.rpc('record_partner_sale', {
+          p_partner_code: resolvedPartnerCode || null,
+          p_transaction_ref: transactionReference,
+          p_pack_id: pack.id,
+          p_pack_name: pack.name,
+          p_gross_amount_cfa: pack.priceCFA,
+          p_credits_base: pack.credits,
+        });
+        if (saleResult && saleResult.attributed) {
+          bonusCredits = Number(saleResult.bonus_credits || 0);
+          partnerAttribution = {
+            agencyName: saleResult.agency_name || '',
+            partnerCode: saleResult.partner_code || resolvedPartnerCode,
+            bonusCredits,
+          };
+        }
+      }
+    } catch {
+      // Non bloquant si la migration partenaire n'est pas encore exécutée
+    }
+
+    const totalCreditsToAdd = pack.credits + bonusCredits;
+
     // Récupérer le solde de crédits actuel
     const { data: creditRow, error: creditFetchError } = await supabase
       .from('user_credits')
@@ -88,7 +119,7 @@ export async function POST(request: NextRequest) {
       ?? 0;
 
     const previousBalance = currentBalance;
-    const newBalance = previousBalance + pack.credits;
+    const newBalance = previousBalance + totalCreditsToAdd;
 
     // Débloquer la bibliothèque des questions si pack_reussite ou pack_intensif
     const grantsPremium = pack.id === 'pack_reussite' || pack.id === 'pack_intensif';
@@ -195,12 +226,16 @@ export async function POST(request: NextRequest) {
         priceEUR: pack.priceEUR,
       },
       previousBalance,
-      creditsAdded: pack.credits,
-      creditedAmount: pack.credits,
+      creditsAdded: totalCreditsToAdd,
+      creditedAmount: totalCreditsToAdd,
+      bonusCredits,
+      partnerAttribution,
       newBalance,
       hasPremiumQuestions: hasPremiumAccess,
       hasPremiumAccess,
-      message: `Paiement par carte validé avec succès. ${pack.credits} simulation(s) ajoutée(s) à votre compte !`,
+      message: bonusCredits > 0
+        ? `Paiement par carte validé ! ${pack.credits} simulation(s) + ${bonusCredits} simulation bonus partenaire ajoutées à votre compte !`
+        : `Paiement par carte validé avec succès. ${pack.credits} simulation(s) ajoutée(s) à votre compte !`,
     });
   } catch (err: unknown) {
     console.error('[Card Payment Error]', err);

@@ -11,6 +11,7 @@ export const MobileMoneyPaymentSchema = z.object({
     .min(7, 'Le numéro de téléphone doit comporter au moins 7 chiffres.')
     .max(20, 'Format de numéro de téléphone trop long.')
     .regex(/^[+0-9\s-]+$/, 'Le numéro ne doit contenir que des chiffres et des espaces.'),
+  partnerCode: z.string().max(32).optional(),
 });
 
 export type MobileMoneyPaymentInput = z.infer<typeof MobileMoneyPaymentSchema>;
@@ -37,6 +38,7 @@ export const CardPaymentSchema = z.object({
     .min(3, 'Le code CVC / CVV doit comporter 3 ou 4 chiffres.')
     .max(4, 'Code CVC trop long.')
     .regex(/^[0-9]+$/, 'Le code CVC ne doit comporter que des chiffres.'),
+  partnerCode: z.string().max(32).optional(),
 });
 
 export type CardPaymentInput = z.infer<typeof CardPaymentSchema>;

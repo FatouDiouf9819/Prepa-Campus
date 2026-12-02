@@ -49,13 +49,27 @@ export async function updateSession(request: NextRequest) {
     request.nextUrl.pathname.startsWith('/profil') ||
     request.nextUrl.pathname.startsWith('/entretien') ||
     request.nextUrl.pathname.startsWith('/rapport') ||
-    request.nextUrl.pathname.startsWith('/historique');
+    request.nextUrl.pathname.startsWith('/historique') ||
+    request.nextUrl.pathname.startsWith('/admin');
 
   if (isProtectedRoute && !user) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = '/auth/connexion';
     redirectUrl.searchParams.set('redirectTo', request.nextUrl.pathname);
     return NextResponse.redirect(redirectUrl);
+  }
+
+  // Capture automatique du paramètre d'affiliation ?ref=CODE dans un cookie persistant (30 jours)
+  const rawRef = request.nextUrl.searchParams.get('ref') || request.nextUrl.searchParams.get('partner');
+  if (rawRef) {
+    const cleanRef = rawRef.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+    if (cleanRef.length >= 3) {
+      response.cookies.set('pc_partner_ref', cleanRef, {
+        path: '/',
+        maxAge: 60 * 60 * 24 * 30,
+        sameSite: 'lax',
+      });
+    }
   }
 
   return response;

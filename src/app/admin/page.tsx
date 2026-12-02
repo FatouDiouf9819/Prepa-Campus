@@ -1,0 +1,1411 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import { Navbar } from '@/components/navigation/Navbar';
+import {
+  Shield,
+  Users,
+  Handshake,
+  Ticket,
+  Wallet,
+  TrendingUp,
+  Plus,
+  Copy,
+  Check,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  Sparkles,
+  Search,
+  PauseCircle,
+  PlayCircle,
+  MessageCircle,
+  Calculator,
+  Database,
+  ArrowUpRight,
+} from 'lucide-react';
+import { PRICING_PACKS } from '@/config/pricing';
+import {
+  AI_COST_PER_SIMULATION_CFA,
+  buildPartnerReferralLink,
+  calculatePackEconomics,
+  COMMISSION_RATE_OPTIONS,
+  WHOLESALE_BUNDLES,
+} from '@/lib/partners/config';
+
+type AdminTab = 'overview' | 'partners' | 'vouchers' | 'commissions' | 'students';
+
+interface AdminKPIs {
+  total_students: number;
+  total_interviews: number;
+  active_partners: number;
+  total_commission_sales_cfa: number;
+  total_vouchers_wholesale_cfa: number;
+  total_revenue_cfa: number;
+  pending_commissions_cfa: number;
+  paid_commissions_cfa: number;
+  estimated_net_profit_cfa: number;
+}
+
+interface PartnerRow {
+  id: string;
+  agency_name: string;
+  contact_name: string;
+  contact_email: string;
+  phone: string;
+  country: string;
+  city: string;
+  partner_code: string;
+  commission_rate: number;
+  bonus_credits_on_pack: number;
+  min_payout_cfa: number;
+  status: 'ACTIVE' | 'PAUSED';
+  notes: string;
+  created_at: string;
+  referrals_count: number;
+  sales_count: number;
+  gross_revenue_cfa: number;
+  pending_commission_cfa: number;
+  paid_commission_cfa: number;
+  net_profit_cfa: number;
+  vouchers_total: number;
+  vouchers_redeemed: number;
+}
+
+interface CommissionRow {
+  id: string;
+  partner_id: string;
+  agency_name: string;
+  partner_code: string;
+  student_email: string;
+  transaction_reference: string;
+  pack_name: string;
+  gross_amount_cfa: number;
+  commission_rate: number;
+  commission_amount_cfa: number;
+  estimated_net_profit_cfa: number;
+  bonus_credits_granted: number;
+  status: 'PENDING' | 'PAID' | 'CANCELLED';
+  paid_at: string | null;
+  payout_reference: string | null;
+  created_at: string;
+}
+
+interface VoucherRow {
+  id: string;
+  code: string;
+  partner_id: string | null;
+  agency_name: string | null;
+  partner_code: string | null;
+  batch_label: string;
+  credits_amount: number;
+  grants_premium_questions: boolean;
+  wholesale_price_cfa: number;
+  status: 'ACTIVE' | 'REDEEMED' | 'REVOKED';
+  redeemed_by_email: string | null;
+  redeemed_at: string | null;
+  created_at: string;
+}
+
+interface StudentRow {
+  id: string;
+  email: string;
+  created_at: string;
+  last_sign_in_at: string | null;
+  credits_balance: number;
+  has_premium_questions: boolean;
+  profile_completed: boolean;
+  country_residence: string;
+  field_of_study: string;
+  interviews_count: number;
+  partner_agency_name: string | null;
+  partner_code: string | null;
+}
+
+const fmtCFA = (n: number) => `${Math.round(n || 0).toLocaleString('fr-FR')} FCFA`;
+const fmtDate = (iso: string | null) => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '—';
+  }
+};
+
+export default function AdminDashboardPage() {
+  const [loading, setLoading] = useState(true);
+  const [authorized, setAuthorized] = useState(false);
+  const [schemaReady, setSchemaReady] = useState(true);
+  const [userEmail, setUserEmail] = useState('');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Données Admin
+  const [kpis, setKpis] = useState<AdminKPIs | null>(null);
+  const [partners, setPartners] = useState<PartnerRow[]>([]);
+  const [commissions, setCommissions] = useState<CommissionRow[]>([]);
+  const [vouchers, setVouchers] = useState<VoucherRow[]>([]);
+  const [students, setStudents] = useState<StudentRow[]>([]);
+
+  // Simulateur de marge
+  const [simRate, setSimRate] = useState<number>(20);
+
+  // Formulaire création partenaire
+  const [showCreatePartner, setShowCreatePartner] = useState(false);
+  const [creatingPartner, setCreatingPartner] = useState(false);
+  const [newPartner, setNewPartner] = useState({
+    agencyName: '',
+    contactName: '',
+    contactEmail: '',
+    phone: '',
+    country: 'Sénégal',
+    city: 'Dakar',
+    partnerCode: '',
+    commissionRate: 20,
+    bonusCredits: 1,
+    notes: '',
+  });
+
+  // Générateur de vouchers
+  const [voucherForm, setVoucherForm] = useState({
+    partnerId: '',
+    quantity: 10,
+    creditsPerVoucher: 3,
+    wholesaleUnitCfa: 3000,
+    batchLabel: '',
+    grantsPremium: true,
+  });
+  const [generatingVouchers, setGeneratingVouchers] = useState(false);
+  const [lastGeneratedCodes, setLastGeneratedCodes] = useState<string[]>([]);
+  const [voucherFilter, setVoucherFilter] = useState<'ALL' | 'ACTIVE' | 'REDEEMED'>('ALL');
+
+  // Paiements de commissions
+  const [payoutRefMap, setPayoutRefMap] = useState<Record<string, string>>({});
+  const [payingPartnerId, setPayingPartnerId] = useState<string | null>(null);
+
+  // Recherche étudiants & ajustement crédits
+  const [studentSearch, setStudentSearch] = useState('');
+  const [adjustingStudentId, setAdjustingStudentId] = useState<string | null>(null);
+
+  const showToast = (type: 'success' | 'error', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4500);
+  };
+
+  const copyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      showToast('error', 'Impossible de copier dans le presse-papiers.');
+    }
+  };
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/overview', { cache: 'no-store' });
+      const data = await res.json();
+      setUserEmail(data.userEmail || '');
+      setSchemaReady(data.schemaReady !== false);
+
+      if (res.ok && data.authorized) {
+        setAuthorized(true);
+        setKpis(data.kpis || null);
+        setPartners(data.partners || []);
+        setCommissions(data.commissions || []);
+        setVouchers(data.vouchers || []);
+        setStudents(data.students || []);
+      } else {
+        setAuthorized(false);
+      }
+    } catch {
+      setAuthorized(false);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleCreatePartner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingPartner(true);
+    try {
+      const res = await fetch('/api/admin/partners', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newPartner),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Erreur lors de la création.');
+        return;
+      }
+      showToast('success', `Agence "${newPartner.agencyName}" créée avec le code ${data.partner?.partner_code} !`);
+      setNewPartner({
+        agencyName: '',
+        contactName: '',
+        contactEmail: '',
+        phone: '',
+        country: 'Sénégal',
+        city: 'Dakar',
+        partnerCode: '',
+        commissionRate: 20,
+        bonusCredits: 1,
+        notes: '',
+      });
+      setShowCreatePartner(false);
+      await loadData();
+    } catch {
+      showToast('error', 'Erreur réseau lors de la création.');
+    } finally {
+      setCreatingPartner(false);
+    }
+  };
+
+  const handleUpdatePartner = async (
+    partnerId: string,
+    payload: { commissionRate?: number; status?: 'ACTIVE' | 'PAUSED' }
+  ) => {
+    try {
+      const res = await fetch('/api/admin/partners', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partnerId, ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Erreur de mise à jour.');
+        return;
+      }
+      showToast('success', 'Paramètres de l\'agence mis à jour.');
+      await loadData();
+    } catch {
+      showToast('error', 'Erreur réseau.');
+    }
+  };
+
+  const handleGenerateVouchers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGeneratingVouchers(true);
+    try {
+      const res = await fetch('/api/admin/vouchers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          partnerId: voucherForm.partnerId || null,
+          quantity: Number(voucherForm.quantity),
+          creditsPerVoucher: Number(voucherForm.creditsPerVoucher),
+          wholesaleUnitCfa: Number(voucherForm.wholesaleUnitCfa),
+          batchLabel: voucherForm.batchLabel,
+          grantsPremium: voucherForm.grantsPremium,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showToast('error', data.error || 'Échec de génération des codes.');
+        return;
+      }
+      setLastGeneratedCodes(data.codes || []);
+      showToast('success', `${data.count} code(s) prépayé(s) généré(s) avec succès !`);
+      await loadData();
+    } catch {
+      showToast('error', 'Erreur réseau.');
+    } finally {
+      setGeneratingVouchers(false);
+    }
+  };
+
+  const handleMarkPaid = async (partnerId: string) => {
+    setPayingPartnerId(partnerId);
+    try {
+      const res = await fetch('/api/admin/payouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          partnerId,
+          payoutReference: payoutRefMap[partnerId] || '',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Erreur lors du versement.');
+        return;
+      }
+      showToast('success', `Versement enregistré : ${fmtCFA(data.paid_total_cfa)} (${data.paid_count} vente(s)).`);
+      setPayoutRefMap((prev) => ({ ...prev, [partnerId]: '' }));
+      await loadData();
+    } catch {
+      showToast('error', 'Erreur réseau.');
+    } finally {
+      setPayingPartnerId(null);
+    }
+  };
+
+  const handleAdjustCredits = async (userId: string, delta: number) => {
+    setAdjustingStudentId(userId);
+    try {
+      const res = await fetch('/api/admin/students/credits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, delta, grantPremium: delta >= 3 }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Erreur ajustement crédits.');
+        return;
+      }
+      showToast('success', `Solde mis à jour : ${data.new_balance} simulation(s).`);
+      await loadData();
+    } catch {
+      showToast('error', 'Erreur réseau.');
+    } finally {
+      setAdjustingStudentId(null);
+    }
+  };
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://prepas-campus.vercel.app';
+  const filteredVouchers = vouchers.filter((v) => voucherFilter === 'ALL' || v.status === voucherFilter);
+  const filteredStudents = students.filter((s) => {
+    if (!studentSearch.trim()) return true;
+    const q = studentSearch.toLowerCase();
+    return (
+      (s.email || '').toLowerCase().includes(q) ||
+      (s.country_residence || '').toLowerCase().includes(q) ||
+      (s.partner_agency_name || '').toLowerCase().includes(q) ||
+      (s.partner_code || '').toLowerCase().includes(q)
+    );
+  });
+
+  // Calcul temps réel de la rentabilité du lot de vouchers en cours de création
+  const lotTotalSimus = Number(voucherForm.quantity) * Number(voucherForm.creditsPerVoucher);
+  const lotTotalCash = Number(voucherForm.quantity) * Number(voucherForm.wholesaleUnitCfa);
+  const lotAiCostMax = lotTotalSimus * AI_COST_PER_SIMULATION_CFA;
+  const lotNetProfit = lotTotalCash - lotAiCostMax;
+
+  return (
+    <div className="min-h-screen bg-[#05070E] text-slate-100 flex flex-col font-sans">
+      <Navbar />
+
+      {toast && (
+        <div className="fixed top-20 right-4 z-50 max-w-sm animate-in fade-in slide-in-from-top-2 duration-200">
+          <div
+            className={`px-4 py-3 rounded-2xl border shadow-2xl text-xs font-semibold flex items-center gap-2.5 ${
+              toast.type === 'success'
+                ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+                : 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+            }`}
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {loading ? (
+          <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-400">
+            <Loader2 className="w-8 h-8 animate-spin text-[#38BDF8]" />
+            <p className="text-sm font-medium">Chargement du Portail Administrateur...</p>
+          </div>
+        ) : !authorized ? (
+          /* Écran d'activation guidée (si migration SQL non lancée ou e-mail pas encore autorisé) */
+          <div className="max-w-2xl mx-auto py-8 space-y-6">
+            <div className="p-6 sm:p-8 rounded-3xl bg-[#0D121F] border border-amber-500/30 shadow-2xl space-y-5">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                  {schemaReady ? <Shield className="w-6 h-6" /> : <Database className="w-6 h-6" />}
+                </div>
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold mb-1.5">
+                    {schemaReady ? 'Accès Administrateur Protégé' : 'Initialisation Base de Données'}
+                  </span>
+                  <h1 className="text-xl sm:text-2xl font-black text-white">
+                    {schemaReady
+                      ? 'Autoriser votre compte Administrateur'
+                      : 'Activez le module Partenaires & Admin dans Supabase'}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
+                    Vous êtes actuellement connecté(e) avec <strong className="text-white">{userEmail || 'votre compte'}</strong>.
+                    Pour votre sécurité, seul un e-mail enregistré dans <code className="text-amber-300">public.app_admins</code> peut accéder à cet espace.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                {!schemaReady && (
+                  <div className="p-4 rounded-2xl bg-[#05070E] border border-white/10 space-y-1.5">
+                    <p className="text-xs font-bold text-white">Étape 1 : Exécuter le script SQL dans Supabase</p>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      Ouvrez votre <strong>SQL Editor Supabase</strong> et exécutez le fichier{' '}
+                      <code className="text-[#38BDF8]">supabase/migrations/006_partner_affiliate_and_admin_system.sql</code>.
+                    </p>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-2xl bg-[#05070E] border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-white">
+                      {schemaReady ? 'Commande SQL d\'activation (1 clic dans Supabase SQL Editor) :' : 'Étape 2 : Autoriser votre adresse e-mail admin :'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          `INSERT INTO public.app_admins (email) VALUES ('${userEmail || 'votre-email@exemple.com'}') ON CONFLICT DO NOTHING;`,
+                          'admin_sql'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {copiedKey === 'admin_sql' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedKey === 'admin_sql' ? 'Copié !' : 'Copier SQL'}</span>
+                    </button>
+                  </div>
+                  <pre className="p-3 rounded-xl bg-slate-950 border border-white/10 text-[11px] text-emerald-300 font-mono overflow-x-auto">
+                    {`INSERT INTO public.app_admins (email) VALUES ('${userEmail || 'votre-email@exemple.com'}') ON CONFLICT DO NOTHING;`}
+                  </pre>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                <a
+                  href="https://supabase.com/dashboard/project/cbaavribyfscrcxvzxxt/sql/new"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs transition"
+                >
+                  <span>Ouvrir Supabase SQL Editor</span>
+                  <ArrowUpRight className="w-4 h-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={loadData}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs transition cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Vérifier mon accès</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* PORTAIL ADMINISTRATEUR COMPLET */
+          <>
+            {/* Header Admin */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-white/10">
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-bold mb-2">
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>Portail Administrateur — PrépaCampus</span>
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  Pilotage SaaS &amp; Réseau Partenaires
+                </h1>
+                <p className="text-xs text-slate-400 mt-1">
+                  Connectée en tant que <span className="text-slate-200 font-semibold">{userEmail}</span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('partners');
+                    setShowCreatePartner(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs shadow-lg shadow-blue-500/25 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nouvelle Agence</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={loadData}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold text-xs transition cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Actualiser</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Navigation par onglets */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {[
+                { id: 'overview' as AdminTab, label: 'Vue d\'ensemble', icon: TrendingUp },
+                { id: 'partners' as AdminTab, label: `Agences (${partners.length})`, icon: Handshake },
+                { id: 'vouchers' as AdminTab, label: `Codes Prépayés (${vouchers.length})`, icon: Ticket },
+                { id: 'commissions' as AdminTab, label: `Commissions (${commissions.length})`, icon: Wallet },
+                { id: 'students' as AdminTab, label: `Étudiants (${students.length})`, icon: Users },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                      active
+                        ? 'bg-[#0066FF] text-white shadow-md shadow-blue-500/25'
+                        : 'bg-[#0D121F] text-slate-300 border border-white/10 hover:text-white hover:border-white/20'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ============================================================== */}
+            {/* ONGLET 1 : VUE D'ENSEMBLE & SIMULATEUR DE MARGE                */}
+            {/* ============================================================== */}
+            {activeTab === 'overview' && kpis && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
+                  <div className="p-5 rounded-2xl bg-[#0D121F] border border-white/10 space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-400">Étudiants Inscrits</span>
+                    <p className="text-2xl sm:text-3xl font-black text-white">{kpis.total_students}</p>
+                    <span className="text-[11px] text-[#38BDF8]">{kpis.total_interviews} simulation(s) passée(s)</span>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-[#0D121F] border border-white/10 space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-400">Agences Partenaires Actives</span>
+                    <p className="text-2xl sm:text-3xl font-black text-white">{kpis.active_partners}</p>
+                    <span className="text-[11px] text-slate-400">{partners.length} agence(s) au total</span>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-[#0D121F] border border-white/10 space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-400">CA Partenaires (Packs + Lots)</span>
+                    <p className="text-xl sm:text-2xl font-black text-white">{fmtCFA(kpis.total_revenue_cfa)}</p>
+                    <span className="text-[11px] text-slate-400">
+                      Affiliation : {fmtCFA(kpis.total_commission_sales_cfa)} • Lots : {fmtCFA(kpis.total_vouchers_wholesale_cfa)}
+                    </span>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-1">
+                    <span className="text-[11px] font-bold text-emerald-300">Ton Bénéfice Net Estimé</span>
+                    <p className="text-xl sm:text-2xl font-black text-emerald-400">{fmtCFA(kpis.estimated_net_profit_cfa)}</p>
+                    <span className="text-[11px] text-emerald-200/80">Après coûts IA, frais 3% &amp; commissions</span>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1">
+                    <span className="text-[11px] font-bold text-amber-300">Commissions à Verser</span>
+                    <p className="text-xl sm:text-2xl font-black text-amber-400">{fmtCFA(kpis.pending_commissions_cfa)}</p>
+                    <span className="text-[11px] text-amber-200/80">En attente de transfert Wave/OM</span>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-[#0D121F] border border-white/10 space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-400">Commissions Déjà Versées</span>
+                    <p className="text-xl sm:text-2xl font-black text-white">{fmtCFA(kpis.paid_commissions_cfa)}</p>
+                    <span className="text-[11px] text-slate-400">Historique cumulé</span>
+                  </div>
+                </div>
+
+                {/* Simulateur de négociation en direct pour Fatima */}
+                <div className="p-5 sm:p-6 rounded-3xl bg-[#0D121F] border border-white/10 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-500/15 border border-blue-500/30 text-[#38BDF8] flex items-center justify-center">
+                        <Calculator className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-base font-extrabold text-white">Simulateur de Marge Négociation Agence</h2>
+                        <p className="text-xs text-slate-400">
+                          Vérifie instantanément ce que l&apos;agence gagne et ton bénéfice net avant de négocier un taux.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 bg-[#05070E] p-1 rounded-xl border border-white/10">
+                      {COMMISSION_RATE_OPTIONS.map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => setSimRate(rate)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                            simRate === rate
+                              ? 'bg-[#0066FF] text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {rate}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-2.5 pr-4">Pack</th>
+                          <th className="py-2.5 px-3">Prix</th>
+                          <th className="py-2.5 px-3">Frais IA + Paiement</th>
+                          <th className="py-2.5 px-3 text-amber-300">Part Agence ({simRate}%)</th>
+                          <th className="py-2.5 pl-3 text-emerald-400">Ton Bénéfice Net</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {PRICING_PACKS.filter((p) => p.priceCFA > 0).map((pack) => {
+                          const bonus = pack.id === 'pack_reussite' || pack.id === 'pack_intensif' ? 1 : 0;
+                          const eco = calculatePackEconomics(pack.priceCFA, pack.credits, simRate, bonus);
+                          return (
+                            <tr key={pack.id}>
+                              <td className="py-3 pr-4 font-bold text-white">
+                                {pack.name}{' '}
+                                <span className="text-[11px] font-normal text-slate-400">
+                                  ({pack.credits}{bonus > 0 ? '+1 bonus' : ''} simus)
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-slate-200">{fmtCFA(eco.grossCfa)}</td>
+                              <td className="py-3 px-3 text-slate-400">-{fmtCFA(eco.aiCostCfa + eco.paymentFeeCfa)}</td>
+                              <td className="py-3 px-3 font-bold text-amber-300">{fmtCFA(eco.agencyCommissionCfa)}</td>
+                              <td className="py-3 pl-3 font-extrabold text-emerald-400">
+                                {fmtCFA(eco.netProfitCfa)} ({eco.netMarginPercent}%)
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* ONGLET 2 : AGENCES PARTENAIRES                                 */}
+            {/* ============================================================== */}
+            {activeTab === 'partners' && (
+              <div className="space-y-5">
+                {showCreatePartner && (
+                  <form
+                    onSubmit={handleCreatePartner}
+                    className="p-5 sm:p-6 rounded-3xl bg-[#0D121F] border border-blue-500/35 shadow-xl space-y-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-[#38BDF8]" />
+                        <span>Ajouter une nouvelle agence partenaire</span>
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreatePartner(false)}
+                        className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Nom de l&apos;agence *</label>
+                        <input
+                          required
+                          value={newPartner.agencyName}
+                          onChange={(e) => setNewPartner({ ...newPartner, agencyName: e.target.value })}
+                          placeholder="Ex: Dakar Études Voyages"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Responsable *</label>
+                        <input
+                          required
+                          value={newPartner.contactName}
+                          onChange={(e) => setNewPartner({ ...newPartner, contactName: e.target.value })}
+                          placeholder="Ex: Mamadou Ndiaye"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">E-mail de connexion partenaire *</label>
+                        <input
+                          type="email"
+                          required
+                          value={newPartner.contactEmail}
+                          onChange={(e) => setNewPartner({ ...newPartner, contactEmail: e.target.value })}
+                          placeholder="contact@agence.sn"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Téléphone Wave / OM / WhatsApp</label>
+                        <input
+                          value={newPartner.phone}
+                          onChange={(e) => setNewPartner({ ...newPartner, phone: e.target.value })}
+                          placeholder="+221 77 000 00 00"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Code Partenaire Unique *</label>
+                        <input
+                          required
+                          value={newPartner.partnerCode}
+                          onChange={(e) =>
+                            setNewPartner({
+                              ...newPartner,
+                              partnerCode: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                            })
+                          }
+                          placeholder="Ex: DAKAR20"
+                          maxLength={24}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs font-mono uppercase text-emerald-300 focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Taux de commission (%)</label>
+                        <select
+                          value={newPartner.commissionRate}
+                          onChange={(e) => setNewPartner({ ...newPartner, commissionRate: Number(e.target.value) })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        >
+                          {COMMISSION_RATE_OPTIONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r}% {r === 20 ? '(Standard recommandé)' : r === 25 ? '(VIP)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Pays</label>
+                        <input
+                          value={newPartner.country}
+                          onChange={(e) => setNewPartner({ ...newPartner, country: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Ville</label>
+                        <input
+                          value={newPartner.city}
+                          onChange={(e) => setNewPartner({ ...newPartner, city: e.target.value })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-300 mb-1">Bonus étudiant (Pack Réussite/Intensif)</label>
+                        <select
+                          value={newPartner.bonusCredits}
+                          onChange={(e) => setNewPartner({ ...newPartner, bonusCredits: Number(e.target.value) })}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                        >
+                          <option value={1}>+1 simulation bonus (Recommandé — coût 100 F)</option>
+                          <option value={0}>Aucun bonus</option>
+                          <option value={2}>+2 simulations bonus</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="submit"
+                        disabled={creatingPartner}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs shadow-lg shadow-blue-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        {creatingPartner ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                        <span>Créer l&apos;agence partenaire</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {partners.length === 0 ? (
+                  <div className="p-10 rounded-3xl bg-[#0D121F] border border-white/10 text-center space-y-3">
+                    <Handshake className="w-10 h-10 text-slate-500 mx-auto" />
+                    <h3 className="text-base font-bold text-white">Aucune agence partenaire enregistrée</h3>
+                    <p className="text-xs text-slate-400 max-w-md mx-auto">
+                      Crée ta première agence partenaire pour générer son lien unique d&apos;affiliation, suivre ses ventes et lui vendre des lots de codes prépayés.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreatePartner(true)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Créer ma première agence</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4">
+                    {partners.map((p) => {
+                      const refLink = buildPartnerReferralLink(origin, p.partner_code);
+                      const whatsappMsg = `Bonjour ${p.contact_name}, voici votre accès Partenaire Officiel PrépaCampus !\n\n🔗 Votre lien d'affiliation (${p.commission_rate}% de commission) :\n${refLink}\n\n🏷️ Votre code partenaire : ${p.partner_code}\n🎁 Vos étudiants reçoivent +${p.bonus_credits_on_pack} simulation bonus sur les packs Réussite & Intensif.\n\n📊 Votre tableau de bord privé pour suivre vos gains :\n${origin}/partenaire (connectez-vous avec ${p.contact_email})`;
+
+                      return (
+                        <div
+                          key={p.id}
+                          className="p-5 rounded-2xl bg-[#0D121F] border border-white/10 space-y-4"
+                        >
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-base font-extrabold text-white">{p.agency_name}</h3>
+                                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[11px] font-bold">
+                                  {p.partner_code}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                    p.status === 'ACTIVE'
+                                      ? 'bg-blue-500/15 border-blue-500/30 text-[#38BDF8]'
+                                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                                  }`}
+                                >
+                                  {p.status === 'ACTIVE' ? 'Actif' : 'En pause'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-400">
+                                {p.contact_name} • {p.contact_email} {p.phone ? `• ${p.phone}` : ''} • {p.city ? `${p.city}, ` : ''}
+                                {p.country}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={p.commission_rate}
+                                onChange={(e) => handleUpdatePartner(p.id, { commissionRate: Number(e.target.value) })}
+                                className="px-3 py-1.5 rounded-xl bg-[#05070E] border border-white/15 text-xs font-bold text-amber-300 cursor-pointer"
+                                title="Modifier le taux de commission"
+                              >
+                                {COMMISSION_RATE_OPTIONS.map((rate) => (
+                                  <option key={rate} value={rate}>
+                                    Taux : {rate}%
+                                  </option>
+                                ))}
+                              </select>
+
+                              <button
+                                type="button"
+                                onClick={() => copyText(refLink, `link_${p.id}`)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-white cursor-pointer"
+                              >
+                                {copiedKey === `link_${p.id}` ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                <span>{copiedKey === `link_${p.id}` ? 'Lien copié' : 'Copier lien'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => copyText(whatsappMsg, `wa_${p.id}`)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>{copiedKey === `wa_${p.id}` ? 'Message copié !' : 'Copier Kit WhatsApp'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdatePartner(p.id, {
+                                    status: p.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 cursor-pointer"
+                              >
+                                {p.status === 'ACTIVE' ? (
+                                  <>
+                                    <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
+                                    <span>Pause</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <PlayCircle className="w-3.5 h-3.5 text-emerald-400" />
+                                    <span>Réactiver</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/5 text-xs">
+                            <div className="p-3 rounded-xl bg-[#05070E] border border-white/5">
+                              <span className="text-[10px] text-slate-400 block">Filleuls inscrits</span>
+                              <strong className="text-sm text-white">{p.referrals_count}</strong>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#05070E] border border-white/5">
+                              <span className="text-[10px] text-slate-400 block">Ventes / CA brut</span>
+                              <strong className="text-sm text-white">
+                                {p.sales_count} ({fmtCFA(p.gross_revenue_cfa)})
+                              </strong>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#05070E] border border-white/5">
+                              <span className="text-[10px] text-amber-300 block">Commission due</span>
+                              <strong className="text-sm text-amber-400">{fmtCFA(p.pending_commission_cfa)}</strong>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#05070E] border border-white/5">
+                              <span className="text-[10px] text-emerald-300 block">Ton net généré</span>
+                              <strong className="text-sm text-emerald-400">{fmtCFA(p.net_profit_cfa)}</strong>
+                            </div>
+                            <div className="p-3 rounded-xl bg-[#05070E] border border-white/5">
+                              <span className="text-[10px] text-slate-400 block">Codes prépayés</span>
+                              <strong className="text-sm text-white">
+                                {p.vouchers_redeemed} / {p.vouchers_total} utilisés
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* ONGLET 3 : LOTS & CODES PRÉPAYÉS (VOUCHERS EN GROS)            */}
+            {/* ============================================================== */}
+            {activeTab === 'vouchers' && (
+              <div className="space-y-6">
+                <form
+                  onSubmit={handleGenerateVouchers}
+                  className="p-5 sm:p-6 rounded-3xl bg-[#0D121F] border border-amber-500/30 space-y-5"
+                >
+                  <div>
+                    <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                      <Ticket className="w-5 h-5 text-amber-400" />
+                      <span>Générer un lot de Codes Prépayés (Vente en gros aux agences)</span>
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                      L&apos;agence te règle le lot d&apos;avance par Wave/OM ou espèces, puis tu lui génères ses codes d&apos;activation en 1 clic.
+                    </p>
+                  </div>
+
+                  {/* Presets rapides */}
+                  <div className="flex flex-wrap gap-2">
+                    {WHOLESALE_BUNDLES.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() =>
+                          setVoucherForm((prev) => ({
+                            ...prev,
+                            quantity: b.quantity,
+                            creditsPerVoucher: b.creditsPerVoucher,
+                            wholesaleUnitCfa: b.wholesaleUnitCfa,
+                            batchLabel: b.label,
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[11px] font-bold text-amber-300 transition cursor-pointer"
+                      >
+                        ⚡ {b.label} ({fmtCFA(b.quantity * b.wholesaleUnitCfa)})
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">Agence destinataire</label>
+                      <select
+                        value={voucherForm.partnerId}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, partnerId: e.target.value })}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      >
+                        <option value="">— Vente directe / Sans agence —</option>
+                        {partners.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.agency_name} ({p.partner_code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">Nb de codes (1-100)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        required
+                        value={voucherForm.quantity}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, quantity: Number(e.target.value) })}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">Crédits / code</label>
+                      <select
+                        value={voucherForm.creditsPerVoucher}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, creditsPerVoucher: Number(e.target.value) })}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      >
+                        <option value={1}>1 simulation</option>
+                        <option value={3}>3 simulations (Pack Réussite)</option>
+                        <option value={6}>6 simulations (Pack Intensif)</option>
+                        <option value={10}>10 simulations</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">Prix grossiste / code (FCFA)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={voucherForm.wholesaleUnitCfa}
+                        onChange={(e) => setVoucherForm({ ...voucherForm, wholesaleUnitCfa: Number(e.target.value) })}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Résumé financier temps réel du lot */}
+                  <div className="p-4 rounded-2xl bg-[#05070E] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <span>
+                        Total encaissé : <strong className="text-white">{fmtCFA(lotTotalCash)}</strong>
+                      </span>
+                      <span className="text-slate-400">
+                        Coût IA max ({lotTotalSimus} simus) : <strong className="text-slate-200">-{fmtCFA(lotAiCostMax)}</strong>
+                      </span>
+                      <span className="text-emerald-400 font-bold">
+                        Ton bénéfice net garanti : {fmtCFA(lotNetProfit)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={generatingVouchers}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-amber-500/20 disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {generatingVouchers ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ticket className="w-4 h-4" />}
+                      <span>Générer {voucherForm.quantity} code(s)</span>
+                    </button>
+                  </div>
+                </form>
+
+                {lastGeneratedCodes.length > 0 && (
+                  <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-extrabold text-emerald-300">
+                        ✅ {lastGeneratedCodes.length} nouveau(x) code(s) prêt(s) à envoyer à l&apos;agence :
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => copyText(lastGeneratedCodes.join('\n'), 'last_batch')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-xs cursor-pointer"
+                      >
+                        {copiedKey === 'last_batch' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedKey === 'last_batch' ? 'Tous copiés !' : 'Copier tous les codes'}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                      {lastGeneratedCodes.map((c) => (
+                        <div
+                          key={c}
+                          className="px-3 py-2 rounded-xl bg-[#05070E] border border-emerald-500/30 font-mono text-xs text-white text-center select-all"
+                        >
+                          {c}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Liste des vouchers existants */}
+                <div className="p-5 rounded-3xl bg-[#0D121F] border border-white/10 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-white">Historique des Codes Prépayés</h3>
+                    <div className="flex items-center gap-1.5">
+                      {(['ALL', 'ACTIVE', 'REDEEMED'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setVoucherFilter(f)}
+                          className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            voucherFilter === f ? 'bg-[#0066FF] text-white' : 'bg-[#05070E] text-slate-400'
+                          }`}
+                        >
+                          {f === 'ALL' ? 'Tous' : f === 'ACTIVE' ? 'Actifs' : 'Utilisés'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-2.5 pr-3">Code</th>
+                          <th className="py-2.5 px-3">Agence</th>
+                          <th className="py-2.5 px-3">Crédits</th>
+                          <th className="py-2.5 px-3">Prix Gros</th>
+                          <th className="py-2.5 px-3">Statut</th>
+                          <th className="py-2.5 pl-3">Utilisé par</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {filteredVouchers.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-slate-400">
+                              Aucun code dans cette catégorie.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredVouchers.map((v) => (
+                            <tr key={v.id}>
+                              <td className="py-2.5 pr-3 font-mono font-bold text-white">
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(v.code, v.id)}
+                                  className="inline-flex items-center gap-1.5 hover:text-[#38BDF8] cursor-pointer"
+                                  title="Copier le code"
+                                >
+                                  <span>{v.code}</span>
+                                  {copiedKey === v.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-slate-500" />}
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-300">{v.agency_name || 'Direct'}</td>
+                              <td className="py-2.5 px-3 font-bold text-[#38BDF8]">+{v.credits_amount}</td>
+                              <td className="py-2.5 px-3 text-slate-300">{fmtCFA(v.wholesale_price_cfa)}</td>
+                              <td className="py-2.5 px-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    v.status === 'ACTIVE'
+                                      ? 'bg-emerald-500/15 text-emerald-300'
+                                      : 'bg-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {v.status === 'ACTIVE' ? 'Disponible' : 'Utilisé'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 pl-3 text-slate-400">
+                                {v.redeemed_by_email ? `${v.redeemed_by_email} (${fmtDate(v.redeemed_at)})` : '—'}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* ONGLET 4 : COMMISSIONS & REVERSEMENTS WAVE / ORANGE MONEY      */}
+            {/* ============================================================== */}
+            {activeTab === 'commissions' && (
+              <div className="space-y-6">
+                {/* Bloc Reversements par agence */}
+                <div className="p-5 rounded-3xl bg-[#0D121F] border border-white/10 space-y-4">
+                  <h3 className="text-sm font-extrabold text-white">Soldes à reverser aux agences</h3>
+                  {partners.filter((p) => p.pending_commission_cfa > 0).length === 0 ? (
+                    <p className="text-xs text-slate-400">Aucune commission en attente de versement pour le moment.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {partners
+                        .filter((p) => p.pending_commission_cfa > 0)
+                        .map((p) => {
+                          const reachedMin = p.pending_commission_cfa >= p.min_payout_cfa;
+                          return (
+                            <div
+                              key={p.id}
+                              className="p-4 rounded-2xl bg-[#05070E] border border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <strong className="text-sm text-white">{p.agency_name}</strong>
+                                  {reachedMin && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                                      Seuil {fmtCFA(p.min_payout_cfa)} atteint
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-400 mt-0.5">
+                                  Mobile Money / Tél : <strong className="text-slate-200">{p.phone || 'Non renseigné'}</strong> • Montant dû :{' '}
+                                  <strong className="text-amber-400">{fmtCFA(p.pending_commission_cfa)}</strong>
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={payoutRefMap[p.id] || ''}
+                                  onChange={(e) => setPayoutRefMap((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                                  placeholder="Réf. transfert Wave / OM"
+                                  className="px-3 py-2 rounded-xl bg-[#0D121F] border border-white/15 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={payingPartnerId === p.id}
+                                  onClick={() => handleMarkPaid(p.id)}
+                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs cursor-pointer disabled:opacity-50"
+                                >
+                                  {payingPartnerId === p.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                                  <span>Marquer Payé</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Journal détaillé des commissions */}
+                <div className="p-5 rounded-3xl bg-[#0D121F] border border-white/10 space-y-4">
+                  <h3 className="text-sm font-extrabold text-white">Journal des ventes affiliées</h3>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-slate-400">
+                          <th className="py-2.5 pr-3">Date</th>
+                          <th className="py-2.5 px-3">Agence</th>
+                          <th className="py-2.5 px-3">Étudiant</th>
+                          <th className="py-2.5 px-3">Pack</th>
+                          <th className="py-2.5 px-3">Montant</th>
+                          <th className="py-2.5 px-3 text-amber-300">Commission</th>
+                          <th className="py-2.5 px-3 text-emerald-400">Ton Net</th>
+                          <th className="py-2.5 pl-3">Statut</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {commissions.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-8 text-center text-slate-400">
+                              Aucune vente affiliée enregistrée pour le moment.
+                            </td>
+                          </tr>
+                        ) : (
+                          commissions.map((c) => (
+                            <tr key={c.id}>
+                              <td className="py-2.5 pr-3 text-slate-400 whitespace-nowrap">{fmtDate(c.created_at)}</td>
+                              <td className="py-2.5 px-3 font-bold text-white">{c.agency_name}</td>
+                              <td className="py-2.5 px-3 text-slate-300">{c.student_email}</td>
+                              <td className="py-2.5 px-3 text-slate-300">{c.pack_name}</td>
+                              <td className="py-2.5 px-3 text-white">{fmtCFA(c.gross_amount_cfa)}</td>
+                              <td className="py-2.5 px-3 font-bold text-amber-300">
+                                {fmtCFA(c.commission_amount_cfa)} ({c.commission_rate}%)
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-emerald-400">{fmtCFA(c.estimated_net_profit_cfa)}</td>
+                              <td className="py-2.5 pl-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    c.status === 'PAID'
+                                      ? 'bg-emerald-500/15 text-emerald-300'
+                                      : 'bg-amber-500/15 text-amber-300'
+                                  }`}
+                                >
+                                  {c.status === 'PAID' ? 'Payée' : 'À verser'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* ONGLET 5 : ÉTUDIANTS INSCRITS & AJUSTEMENT CRÉDITS             */}
+            {/* ============================================================== */}
+            {activeTab === 'students' && (
+              <div className="p-5 rounded-3xl bg-[#0D121F] border border-white/10 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">Étudiants inscrits ({filteredStudents.length})</h3>
+                    <p className="text-xs text-slate-400">
+                      Consulte les comptes créés, leur agence d&apos;origine et ajoute des simulations en 1 clic.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                      placeholder="Rechercher email, pays, agence..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2.5 pr-3">Étudiant</th>
+                        <th className="py-2.5 px-3">Inscrit le</th>
+                        <th className="py-2.5 px-3">Agence / Source</th>
+                        <th className="py-2.5 px-3">Simulations</th>
+                        <th className="py-2.5 px-3">Solde</th>
+                        <th className="py-2.5 pl-3 text-right">Ajouter crédits</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {filteredStudents.map((s) => (
+                        <tr key={s.id}>
+                          <td className="py-3 pr-3">
+                            <p className="font-bold text-white">{s.email}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {s.country_residence || 'Pays non renseigné'}
+                              {s.field_of_study ? ` • ${s.field_of_study}` : ''}
+                            </p>
+                          </td>
+                          <td className="py-3 px-3 text-slate-400 whitespace-nowrap">{fmtDate(s.created_at)}</td>
+                          <td className="py-3 px-3">
+                            {s.partner_agency_name ? (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                                {s.partner_agency_name}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">Direct</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-slate-300">{s.interviews_count} passée(s)</td>
+                          <td className="py-3 px-3 font-extrabold text-[#38BDF8]">{s.credits_balance} crédit(s)</td>
+                          <td className="py-3 pl-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {[1, 3, 6].map((qty) => (
+                                <button
+                                  key={qty}
+                                  type="button"
+                                  disabled={adjustingStudentId === s.id}
+                                  onClick={() => handleAdjustCredits(s.id, qty)}
+                                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#0066FF] border border-white/10 text-[11px] font-bold text-white transition cursor-pointer disabled:opacity-40"
+                                >
+                                  +{qty}
+                                </button>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-4 text-center">
+              <Link href="/partenaire" className="text-xs text-slate-400 hover:text-[#38BDF8] transition">
+                Voir la page publique du Programme Partenaire (/partenaire) →
+              </Link>
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -29,6 +29,7 @@ export const metadata: Metadata = {
 };
 
 import { WhatsAppHelpButton } from "@/components/navigation/WhatsAppHelpButton";
+import { ReferralTracker } from "@/components/partners/ReferralTracker";
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 
 export default function RootLayout({
@@ -43,6 +44,7 @@ export default function RootLayout({
       >
         <LanguageProvider>
           {children}
+          <ReferralTracker />
           <WhatsAppHelpButton />
         </LanguageProvider>
       </body>
