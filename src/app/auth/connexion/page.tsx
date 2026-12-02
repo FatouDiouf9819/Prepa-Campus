@@ -28,6 +28,7 @@ function ConnexionForm() {
   const redirectTo = (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) ? rawRedirect : '/';
 
   const authCallbackError = searchParams.get('error');
+  const resetSuccess = searchParams.get('reset') === 'success';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -242,6 +243,17 @@ function ConnexionForm() {
             </div>
           )}
 
+          {resetSuccess && (
+            <div className="mb-5 p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs sm:text-sm flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+              <span className="leading-relaxed">
+                {language === 'fr'
+                  ? 'Votre mot de passe a été modifié avec succès ! Vous pouvez maintenant vous connecter.'
+                  : 'Your password has been updated successfully! You can now sign in.'}
+              </span>
+            </div>
+          )}
+
           {resendSuccess && (
             <div className="mb-5 p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs sm:text-sm flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
@@ -351,6 +363,14 @@ function ConnexionForm() {
                 >
                   {showPassword ? <EyeOff className="w-4 h-4 text-slate-300" /> : <Eye className="w-4 h-4 text-slate-400" />}
                 </button>
+              </div>
+              <div className="mt-2 flex justify-end">
+                <Link
+                  href={`/auth/mot-de-passe-oublie${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`}
+                  className="text-xs font-semibold text-[#38BDF8] hover:text-white hover:underline transition"
+                >
+                  {language === 'fr' ? 'Mot de passe oublié ?' : 'Forgot password?'}
+                </Link>
               </div>
             </div>
 
