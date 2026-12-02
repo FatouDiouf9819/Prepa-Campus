@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { 
   GraduationCap, 
-  Sparkles,
   User, 
   LayoutDashboard, 
   History, 
@@ -134,9 +133,9 @@ export function Navbar() {
       <header className="sticky top-0 z-40 w-full border-b border-white/10 bg-[#05070E]/90 backdrop-blur-xl text-white">
         <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between">
           {/* Logo & Marque */}
-          <Link href="/" prefetch={true} className="flex items-center gap-1.5 group shrink-0">
-            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gradient-to-tr from-[#0066FF] to-[#38BDF8] flex items-center justify-center text-white shadow-md shadow-blue-500/25 group-hover:scale-105 transition-transform">
-              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+          <Link href="/" prefetch={true} className="flex items-center gap-2 group shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-[#0066FF] to-[#38BDF8] flex items-center justify-center text-white shadow-md shadow-blue-500/25 group-hover:scale-105 transition-transform">
+              <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
             </div>
             <div>
               <span className="font-extrabold text-white text-sm sm:text-base tracking-tight block">
@@ -327,7 +326,7 @@ export function Navbar() {
               className="flex items-center gap-2.5 group"
             >
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#0066FF] to-[#38BDF8] flex items-center justify-center text-white shadow-md shadow-blue-500/25 group-hover:scale-105 transition-transform">
-                <Sparkles className="w-4 h-4 text-white" />
+                <GraduationCap className="w-4 h-4 text-white" />
               </div>
               <span className="font-extrabold text-white text-base tracking-tight">
                 Prépa<span className="text-[#38BDF8]">Campus</span>

@@ -23,7 +23,8 @@ import {
   ShieldCheck,
   AlertTriangle,
   LayoutDashboard,
-  User
+  User,
+  GraduationCap
 } from 'lucide-react';
 import { AcademicProfileData } from '@/types/profile';
 import { InterviewTurn, InterviewStatus, JuryPersonality } from '@/types/interview';
@@ -1572,8 +1573,8 @@ export function InterviewRoom() {
         {/* En-tête PrépaCampus */}
         <header className="max-w-4xl w-full mx-auto flex items-center justify-between pb-4 border-b border-slate-800/80">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0066FF] to-[#38BDF8] flex items-center justify-center text-white font-bold text-xs shadow-md shadow-blue-500/20">
-              CF
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0066FF] to-[#38BDF8] flex items-center justify-center text-white shadow-md shadow-blue-500/25">
+              <GraduationCap className="w-5 h-5 text-white" />
             </div>
             <div>
               <span className="font-extrabold text-white text-sm sm:text-base tracking-tight block">
