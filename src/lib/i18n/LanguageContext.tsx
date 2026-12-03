@@ -18,7 +18,7 @@ export const TRANSLATIONS: Translations = {
   'nav.history': { fr: 'Historique', en: 'History' },
   'nav.questions': { fr: 'Questions Types', en: 'Question Bank' },
   'nav.pricing': { fr: 'Tarifs & Packs', en: 'Pricing & Plans' },
-  'nav.profile': { fr: 'Mon Dossier', en: 'My Profile' },
+  'nav.profile': { fr: 'Profil', en: 'Profile' },
   'nav.login': { fr: 'Connexion', en: 'Sign In' },
   'nav.signup': { fr: 'Créer un compte', en: 'Create Account' },
   'nav.start': { fr: 'Commencer', en: 'Get Started' },

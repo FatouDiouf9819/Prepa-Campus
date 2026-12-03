@@ -148,7 +148,7 @@ export function Navbar() {
           </Link>
 
           {/* Liens Desktop avec préchargement instantané */}
-          <nav className="hidden md:flex items-center gap-1 sm:gap-1.5">
+          <nav className="hidden lg:flex items-center gap-1 xl:gap-1.5">
             {navLinks.map((link) => {
               const isActive = pathname === link.href;
               return (
@@ -161,13 +161,13 @@ export function Navbar() {
                       setNavigatingTo(link.href);
                     }
                   }}
-                  className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 ${
+                  className={`px-2.5 xl:px-3 py-1.5 rounded-xl text-xs xl:text-sm font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
                     isActive
                       ? 'bg-blue-500/20 text-[#38BDF8] border border-blue-500/30 shadow-xs'
                       : 'text-slate-300 hover:text-white hover:bg-white/10'
                   }`}
                 >
-                  {link.icon && <link.icon className="w-4 h-4" />}
+                  {link.icon && <link.icon className="w-4 h-4 shrink-0" />}
                   {link.label}
                 </Link>
               );
@@ -175,13 +175,13 @@ export function Navbar() {
           </nav>
 
           {/* Section Droite Desktop */}
-          <div className="hidden md:flex items-center gap-2">
+          <div className="hidden lg:flex items-center gap-1.5 xl:gap-2 shrink-0">
             {/* Sélecteur de Langue FR / EN */}
-            <div className="flex items-center rounded-xl bg-[#121827] border border-white/10 p-0.5 text-xs font-semibold mr-1">
+            <div className="flex items-center rounded-xl bg-[#121827] border border-white/10 p-0.5 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setLanguage('fr')}
-                className={`px-2 py-1 rounded-lg transition text-[11px] font-bold ${
+                className={`px-2 py-1 rounded-lg transition text-[11px] font-bold cursor-pointer ${
                   language === 'fr'
                     ? 'bg-[#0066FF] text-white shadow-xs'
                     : 'text-slate-400 hover:text-white'
@@ -193,7 +193,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={() => setLanguage('en')}
-                className={`px-2 py-1 rounded-lg transition text-[11px] font-bold ${
+                className={`px-2 py-1 rounded-lg transition text-[11px] font-bold cursor-pointer ${
                   language === 'en'
                     ? 'bg-[#0066FF] text-white shadow-xs'
                     : 'text-slate-400 hover:text-white'
@@ -206,40 +206,44 @@ export function Navbar() {
 
             {isAuthenticated === true ? (
               <>
+                <Link
+                  href="/profil"
+                  prefetch={true}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shadow-xs transition ${
+                    pathname === '/profil'
+                      ? 'bg-blue-500/25 border border-[#38BDF8]/60 text-[#38BDF8]'
+                      : 'bg-white/10 border border-white/20 text-white hover:bg-white/15'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                  <span>{t('nav.profile')}</span>
+                </Link>
                 {isAdmin && (
                   <Link
                     href="/admin"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-amber-300 hover:bg-amber-500/25 transition"
+                    className="inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs font-bold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap transition"
                   >
-                    <Shield className="w-3.5 h-3.5" />
+                    <Shield className="w-3.5 h-3.5 shrink-0" />
                     <span>Admin</span>
                   </Link>
                 )}
                 {isPartner && (
                   <Link
                     href="/partenaire"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
+                    className="inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap transition"
                   >
-                    <Handshake className="w-3.5 h-3.5" />
+                    <Handshake className="w-3.5 h-3.5 shrink-0" />
                     <span>Agence</span>
                   </Link>
                 )}
-                <Link
-                  href="/profil"
-                  prefetch={true}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/5 border border-white/15 text-xs font-semibold text-slate-200 hover:bg-white/10 shadow-xs transition"
-                >
-                  <User className="w-3.5 h-3.5 text-[#38BDF8]" />
-                  {t('nav.profile')}
-                </Link>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/10 text-slate-400 hover:text-rose-400 border border-white/15 hover:border-rose-500/30 text-xs font-semibold shadow-xs transition"
+                  className="inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/10 text-slate-400 hover:text-rose-400 border border-white/15 hover:border-rose-500/30 text-xs font-semibold whitespace-nowrap shadow-xs transition cursor-pointer"
                   title={t('nav.signout')}
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{t('nav.signout')}</span>
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">{t('nav.signout')}</span>
                 </button>
               </>
             ) : isAuthenticated === false ? (
@@ -261,8 +265,8 @@ export function Navbar() {
             ) : null}
           </div>
 
-          {/* Section Droite Mobile : Langue + Menu Hamburger (épuration demandée : pas de bouton connexion à côté des 3 barres) */}
-          <div className="flex md:hidden items-center gap-2 shrink-0">
+          {/* Section Droite Mobile : Langue + Bouton Profil visible + Menu Hamburger */}
+          <div className="flex lg:hidden items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Toggle FR / EN rapide sur mobile */}
             <div className="flex items-center rounded-lg bg-[#121827] border border-white/10 p-0.5 text-[9px] sm:text-[10px] font-bold">
               <button
@@ -288,6 +292,22 @@ export function Navbar() {
                 EN
               </button>
             </div>
+
+            {isAuthenticated === true && (
+              <Link
+                href="/profil"
+                prefetch={true}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg sm:rounded-xl text-[11px] font-bold whitespace-nowrap transition ${
+                  pathname === '/profil'
+                    ? 'bg-blue-500/25 border border-[#38BDF8]/60 text-[#38BDF8]'
+                    : 'bg-white/10 border border-white/20 text-white hover:bg-white/15'
+                }`}
+                aria-label={t('nav.profile')}
+              >
+                <User className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                <span>{t('nav.profile')}</span>
+              </Link>
+            )}
 
             {/* Bouton Hamburger (ouvre le menu complet avec navigation, profil, connexion/créer un compte) */}
             <button
