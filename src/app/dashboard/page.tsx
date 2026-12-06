@@ -55,6 +55,7 @@ export default function DashboardPage() {
   });
   const [rechargeModalOpen, setRechargeModalOpen] = useState(false);
   const [isAddingCredits, setIsAddingCredits] = useState(false);
+  const [canFreeTest, setCanFreeTest] = useState(false);
   const [sessionsCount, setSessionsCount] = useState<number>(0);
 
   const handleQuickAddCredits = async (amount: number = 10) => {
@@ -93,6 +94,7 @@ export default function DashboardPage() {
         const res = await fetch('/api/credits');
         if (res.ok) {
           const data = await res.json();
+          setCanFreeTest(Boolean(data.canFreeTest));
           if (typeof data.balance === 'number') {
             setCreditsBalance(data.balance);
             try {
@@ -287,15 +289,17 @@ export default function DashboardPage() {
               <Zap className="w-3.5 h-3.5" />
               <span>{language === 'fr' ? 'Recharger' : 'Top up'}</span>
             </button>
-            <button
-              type="button"
-              disabled={isAddingCredits}
-              onClick={() => handleQuickAddCredits(10)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-emerald-400 font-bold text-xs transition active:scale-95 cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{isAddingCredits ? '...' : (language === 'fr' ? '+10 Gratuits' : '+10 Free')}</span>
-            </button>
+            {canFreeTest && (
+              <button
+                type="button"
+                disabled={isAddingCredits}
+                onClick={() => handleQuickAddCredits(10)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-emerald-400 font-bold text-xs transition active:scale-95 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{isAddingCredits ? '...' : (language === 'fr' ? '+10 Gratuits' : '+10 Free')}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -371,8 +375,8 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Bannière de recharge de test gratuite */}
-        {creditsBalance <= 1 && (
+        {/* Bannière de recharge de test gratuite (réservée aux comptes admin/testeurs) */}
+        {canFreeTest && creditsBalance <= 1 && (
           <div className="p-4 sm:p-5 rounded-3xl bg-[#0D121F] border border-emerald-500/30 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
             <div className="flex items-start sm:items-center gap-3.5">
               <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
@@ -401,6 +405,35 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {/* Bannière de rechargement Wave / Orange Money pour les candidats à 0 crédit */}
+        {!canFreeTest && creditsBalance <= 0 && (
+          <div className="p-4 sm:p-5 rounded-3xl bg-[#0D121F] border border-amber-500/30 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="w-10 h-10 rounded-2xl bg-amber-500/20 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="font-bold text-white text-sm">
+                  {language === 'fr' ? 'Simulation d\'essai utilisée' : 'Free trial simulation used'}
+                </p>
+                <p className="text-slate-400 text-xs mt-0.5">
+                  {language === 'fr'
+                    ? 'Votre simulation gratuite a été utilisée. Rechargez par Wave ou Orange Money pour continuer à vous entraîner.'
+                    : 'Your free simulation has been used. Top up via Wave or Orange Money to continue practicing.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRechargeModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs shadow-md shadow-blue-500/20 transition active:scale-95 shrink-0 cursor-pointer"
+            >
+              <Zap className="w-4 h-4" />
+              <span>{language === 'fr' ? 'Payer via Wave / Orange Money' : 'Pay with Wave / Orange Money'}</span>
+            </button>
+          </div>
+        )}
+
         {/* 3 Cartes Métriques Synthétiques & Élégantes */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {/* Métrique 1 : Crédits */}
@@ -418,15 +451,25 @@ export default function DashboardPage() {
               <div className="w-10 h-10 rounded-2xl bg-blue-500/15 border border-blue-500/30 text-[#38BDF8] flex items-center justify-center shrink-0">
                 <Zap className="w-5 h-5" />
               </div>
-              <button
-                type="button"
-                disabled={isAddingCredits}
-                onClick={() => handleQuickAddCredits(10)}
-                className="text-xs text-emerald-400 hover:text-emerald-300 font-bold underline flex items-center gap-1 cursor-pointer"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>{isAddingCredits ? '...' : (language === 'fr' ? '+10 Gratuits' : '+10 Free')}</span>
-              </button>
+              {canFreeTest ? (
+                <button
+                  type="button"
+                  disabled={isAddingCredits}
+                  onClick={() => handleQuickAddCredits(10)}
+                  className="text-xs text-emerald-400 hover:text-emerald-300 font-bold underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{isAddingCredits ? '...' : (language === 'fr' ? '+10 Gratuits' : '+10 Free')}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setRechargeModalOpen(true)}
+                  className="text-xs text-[#38BDF8] hover:text-cyan-300 font-bold underline cursor-pointer"
+                >
+                  {language === 'fr' ? 'Recharger' : 'Top up'}
+                </button>
+              )}
             </div>
           </div>
 

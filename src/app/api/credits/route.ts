@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { checkFreeTestAccess } from '@/lib/auth/admin';
 
 /**
  * GET /api/credits
@@ -80,14 +81,17 @@ export async function GET() {
       lastPack === 'pack_intensif' || 
       Boolean(user.user_metadata?.has_premium_questions);
 
+    const canFreeTest = await checkFreeTestAccess(supabase, user);
+
     return NextResponse.json({ 
       balance: effectiveBalance,
       hasPremiumAccess,
       lastPack: lastPack || null,
+      canFreeTest,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Erreur serveur';
-    return NextResponse.json({ error: message, balance: 1, hasPremiumAccess: false }, { status: 500 });
+    return NextResponse.json({ error: message, balance: 1, hasPremiumAccess: false, canFreeTest: false }, { status: 500 });
   }
 }
 
@@ -105,6 +109,17 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'Non authentifié. Connexion requise.' },
         { status: 401 }
+      );
+    }
+
+    const canFreeTest = await checkFreeTestAccess(supabase, user);
+    if (!canFreeTest) {
+      return NextResponse.json(
+        {
+          error:
+            'Rechargement gratuit désactivé. Votre simulation d\'essai offerte a déjà été attribuée ; veuillez recharger via Wave ou Orange Money.',
+        },
+        { status: 403 }
       );
     }
 

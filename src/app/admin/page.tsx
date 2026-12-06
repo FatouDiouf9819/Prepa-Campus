@@ -26,6 +26,7 @@ import {
   Trash2,
   AlertTriangle,
   ArrowLeft,
+  Mail,
 } from 'lucide-react';
 import { PRICING_PACKS } from '@/config/pricing';
 import {
@@ -195,6 +196,7 @@ export default function AdminDashboardPage() {
   // Recherche étudiants & ajustement crédits
   const [studentSearch, setStudentSearch] = useState('');
   const [adjustingStudentId, setAdjustingStudentId] = useState<string | null>(null);
+  const [relancingStudentId, setRelancingStudentId] = useState<string | null>(null);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -401,6 +403,27 @@ export default function AdminDashboardPage() {
       showToast('error', 'Erreur réseau.');
     } finally {
       setAdjustingStudentId(null);
+    }
+  };
+
+  const handleRelanceStudent = async (student: StudentRow) => {
+    setRelancingStudentId(student.id);
+    try {
+      const res = await fetch('/api/admin/students/relance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: student.email }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Impossible d\'envoyer l\'e-mail de relance.');
+        return;
+      }
+      showToast('success', `E-mail de relance envoyé à ${student.email} !`);
+    } catch {
+      showToast('error', 'Erreur réseau lors de l\'envoi de la relance.');
+    } finally {
+      setRelancingStudentId(null);
     }
   };
 
@@ -825,7 +848,7 @@ export default function AdminDashboardPage() {
                   <div className="grid grid-cols-1 gap-4">
                     {partners.map((p) => {
                       const refLink = buildPartnerReferralLink(origin, p.partner_code);
-                      const whatsappMsg = `Bonjour ${p.contact_name}, voici votre accès Partenaire Officiel PrépaCampus !\n\n🔗 Votre lien d'affiliation (${p.commission_rate}% de commission) :\n${refLink}\n\n🏷️ Votre code partenaire : ${p.partner_code}\n🎁 Vos étudiants reçoivent +${p.bonus_credits_on_pack} simulation bonus sur les packs Réussite & Intensif.\n\n📊 Votre tableau de bord privé pour suivre vos gains :\n${origin}/partenaire (connectez-vous avec ${p.contact_email})`;
+                      const whatsappMsg = `Bonjour ${p.contact_name}, voici votre accès Partenaire Officiel PrépaCampus !\n\n🔗 Votre lien d'affiliation (${p.commission_rate}% de commission) :\n${refLink}\n\n🏷️ Votre code partenaire : ${p.partner_code}\n🎁 Vos étudiants reçoivent +${p.bonus_credits_on_pack} simulation bonus sur les packs Réussite & Intensif.\n\n📊 Votre tableau de bord privé pour suivre vos gains :\n${origin}/partenaire\n🔑 1ère visite ? Activez votre accès agence avec votre e-mail (${p.contact_email}) ici :\n${origin}/auth/inscription?type=partenaire&redirectTo=/partenaire`;
 
                       return (
                         <div
@@ -1375,6 +1398,20 @@ export default function AdminDashboardPage() {
                                   +{qty}
                                 </button>
                               ))}
+                              <button
+                                type="button"
+                                disabled={relancingStudentId === s.id}
+                                onClick={() => handleRelanceStudent(s)}
+                                title={`Envoyer un e-mail de relance à ${s.email}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 transition cursor-pointer disabled:opacity-40"
+                              >
+                                {relancingStudentId === s.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Mail className="w-3 h-3" />
+                                )}
+                                <span>Relancer</span>
+                              </button>
                             </div>
                           </td>
                         </tr>

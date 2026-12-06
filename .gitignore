@@ -61,6 +61,9 @@ public/avatar-*
 # vercel
 .vercel
 
+# local marketing videos (kept on local disk only)
+marketing/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

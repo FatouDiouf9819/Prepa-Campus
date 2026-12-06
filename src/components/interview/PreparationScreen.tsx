@@ -40,6 +40,7 @@ export function PreparationScreen() {
   const [creditsBalance, setCreditsBalance] = useState<number | null>(null);
   const [isCreditModalOpen, setIsCreditModalOpen] = useState<boolean>(false);
   const [isAddingTestCredits, setIsAddingTestCredits] = useState<boolean>(false);
+  const [canFreeTest, setCanFreeTest] = useState<boolean>(false);
 
   const handleAddTestCredits = async () => {
     setIsAddingTestCredits(true);
@@ -73,6 +74,9 @@ export function PreparationScreen() {
         const res = await fetch('/api/credits');
         if (res.ok) {
           const data = await res.json();
+          if (mounted) {
+            setCanFreeTest(Boolean(data.canFreeTest));
+          }
           if (typeof data.balance === 'number' && mounted) {
             setCreditsBalance(data.balance);
             try {
@@ -569,27 +573,30 @@ export function PreparationScreen() {
             <div className="space-y-2.5">
               <button
                 type="button"
-                disabled={isAddingTestCredits}
-                onClick={handleAddTestCredits}
-                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-500 to-cyan-500 hover:from-emerald-500 hover:to-teal-400 disabled:opacity-50 text-white font-bold text-sm shadow-xl shadow-emerald-500/25 transition transform hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+                onClick={() => setIsCreditModalOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#0066FF] via-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-sm shadow-xl shadow-blue-500/25 transition transform hover:-translate-y-0.5 active:scale-95 cursor-pointer"
               >
-                <Sparkles className="w-4 h-4 text-emerald-100" />
                 <span>
-                  {isAddingTestCredits
-                    ? (language === 'fr' ? 'Activation de 10 simulations en cours...' : 'Activating 10 simulations...')
-                    : (language === 'fr' ? '🎁 Activer 10 simulations de test (Gratuit)' : '🎁 Activate 10 test simulations (Free)')}
+                  {language === 'fr' ? 'Payer via Wave ou Orange Money' : 'Pay via Wave or Orange Money'}
                 </span>
+                <ArrowRight className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => setIsCreditModalOpen(true)}
-                className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-slate-300 hover:text-white font-medium text-xs transition cursor-pointer"
-              >
-                <span>
-                  {language === 'fr' ? 'Ou recharger par Mobile Money / Carte' : 'Or top up via Mobile Money / Card'}
-                </span>
-              </button>
+              {canFreeTest && (
+                <button
+                  type="button"
+                  disabled={isAddingTestCredits}
+                  onClick={handleAddTestCredits}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-emerald-300" />
+                  <span>
+                    {isAddingTestCredits
+                      ? (language === 'fr' ? 'Activation de 10 simulations en cours...' : 'Activating 10 simulations...')
+                      : (language === 'fr' ? '🎁 Activer 10 simulations de test (Admin)' : '🎁 Activate 10 test simulations (Admin)')}
+                  </span>
+                </button>
+              )}
             </div>
           ) : !isProfileComplete ? (
             <Link

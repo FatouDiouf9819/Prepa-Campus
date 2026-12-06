@@ -259,6 +259,7 @@ export function InterviewRoom() {
   const [hasCreditError, setHasCreditError] = useState<boolean>(false);
   const [isCreditModalOpen, setIsCreditModalOpen] = useState<boolean>(false);
   const [isActivatingFreeCredits, setIsActivatingFreeCredits] = useState<boolean>(false);
+  const [canFreeTest, setCanFreeTest] = useState<boolean>(false);
   // Verrou anti-double démarrage / concurrence
   const hasStartedSessionRef = useRef<boolean>(false);
 
@@ -290,6 +291,22 @@ export function InterviewRoom() {
       setIsActivatingFreeCredits(false);
     }
   };
+
+  // Vérifier si le compte est autorisé pour les recharges gratuites de test
+  useEffect(() => {
+    let active = true;
+    fetch('/api/credits')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) {
+          setCanFreeTest(Boolean(data.canFreeTest));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // 1. Initialiser le profil académique (Priorité Supabase serveur avec fallback localStorage)
   useEffect(() => {
@@ -1450,24 +1467,26 @@ export function InterviewRoom() {
           <div className="flex flex-col gap-2.5 pt-1">
             <button
               type="button"
-              disabled={isActivatingFreeCredits}
-              onClick={handleActivateFreeCreditsInRoom}
-              className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-500 to-cyan-500 hover:from-emerald-500 hover:to-teal-400 disabled:opacity-50 text-white font-bold text-sm shadow-xl shadow-emerald-500/25 transition active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-emerald-100" />
-              <span>
-                {isActivatingFreeCredits
-                  ? 'Activation en cours...'
-                  : '🎁 Activer 10 simulations gratuites (Test)'}
-              </span>
-            </button>
-            <button
-              type="button"
               onClick={() => setIsCreditModalOpen(true)}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition active:scale-95"
+              className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#0066FF] via-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-sm shadow-xl shadow-blue-500/25 transition active:scale-95 cursor-pointer"
             >
-              Recharger par Mobile Money / Carte
+              Recharger par Wave ou Orange Money
             </button>
+            {canFreeTest && (
+              <button
+                type="button"
+                disabled={isActivatingFreeCredits}
+                onClick={handleActivateFreeCreditsInRoom}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-emerald-300" />
+                <span>
+                  {isActivatingFreeCredits
+                    ? 'Activation en cours...'
+                    : '🎁 Activer 10 simulations gratuites (Admin)'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => router.push('/dashboard')}

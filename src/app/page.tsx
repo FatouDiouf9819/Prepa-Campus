@@ -537,8 +537,15 @@ export default function HomePage() {
             </div>
           </section>
 
-          <footer className="border-t border-neutral-900 py-6 text-center text-xs text-neutral-500 bg-black">
+          <footer className="border-t border-neutral-900 py-6 text-center text-xs text-neutral-500 bg-black space-y-2">
             <p>{t('home.footer')}</p>
+            <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-neutral-400">
+              <Link href="/mentions-legales" className="hover:text-[#38BDF8] transition">Mentions légales</Link>
+              <span>•</span>
+              <Link href="/cgu" className="hover:text-[#38BDF8] transition">CGU / CGV</Link>
+              <span>•</span>
+              <Link href="/confidentialite" className="hover:text-[#38BDF8] transition">Confidentialité</Link>
+            </div>
           </footer>
         </main>
       ) : (
@@ -1295,8 +1302,17 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="text-center text-[11px] text-neutral-600 pt-2">
-                © {new Date().getFullYear()} PrépaCampus • Plateforme indépendante d&apos;entraînement à la mobilité étudiante • Tous droits réservés.
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 text-[11px] text-neutral-600">
+                <p className="text-center sm:text-left">
+                  © {new Date().getFullYear()} PrépaCampus • Plateforme indépendante d&apos;entraînement à la mobilité étudiante • Tous droits réservés.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-4 text-neutral-400">
+                  <Link href="/mentions-legales" className="hover:text-[#38BDF8] transition">Mentions légales</Link>
+                  <span>•</span>
+                  <Link href="/cgu" className="hover:text-[#38BDF8] transition">CGU / CGV</Link>
+                  <span>•</span>
+                  <Link href="/confidentialite" className="hover:text-[#38BDF8] transition">Confidentialité</Link>
+                </div>
               </div>
             </div>
           </footer>

@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { checkFreeTestAccess } from '@/lib/auth/admin';
 import { MobileMoneyPaymentSchema, getPackDetails, getOperatorDetails, sanitizePhoneNumber } from '@/lib/validations/payment';
 import { PRICING_PACKS, SUPPORTED_OPERATORS } from '@/config/pricing';
 import { normalizePartnerCode, PARTNER_COOKIE_NAME } from '@/lib/partners/config';
+import { CONTACT_CONFIG } from '@/config/contact';
 
 /**
  * GET /api/payments/mobile-money
@@ -12,6 +14,21 @@ export async function GET() {
   return NextResponse.json({
     packs: PRICING_PACKS,
     operators: SUPPORTED_OPERATORS,
+    gateways: {
+      stripe: Boolean(process.env.STRIPE_SECRET_KEY),
+      paydunya: Boolean(
+        process.env.PAYDUNYA_MASTER_KEY &&
+          process.env.PAYDUNYA_PRIVATE_KEY &&
+          process.env.PAYDUNYA_TOKEN
+      ),
+      mobileMoneyLive: Boolean(
+        (process.env.PAYDUNYA_MASTER_KEY &&
+          process.env.PAYDUNYA_PRIVATE_KEY &&
+          process.env.PAYDUNYA_TOKEN) ||
+          process.env.WAVE_API_KEY ||
+          process.env.OM_API_KEY
+      ),
+    },
   });
 }
 
@@ -63,6 +80,21 @@ export async function POST(request: NextRequest) {
         { error: 'Opérateur Mobile Money non reconnu.' },
         { status: 400 }
       );
+    }
+
+    const isMobileMoneyLive = Boolean(process.env.PAYDUNYA_MASTER_KEY || process.env.WAVE_API_KEY || process.env.OM_API_KEY);
+    const isProd = process.env.NODE_ENV === 'production';
+    if (isProd && !isMobileMoneyLive) {
+      const canFreeTest = await checkFreeTestAccess(supabase, user);
+      if (!canFreeTest) {
+        return NextResponse.json(
+          {
+            code: 'PAYDUNYA_PENDING',
+            error: `La validation automatique PayDunya est en cours d'activation. Effectuez votre transfert Wave / Orange Money au +${CONTACT_CONFIG.whatsappNumber} puis activez votre code reçu sur WhatsApp.`,
+          },
+          { status: 503 }
+        );
+      }
     }
 
     const cleanPhone = sanitizePhoneNumber(phoneNumber);

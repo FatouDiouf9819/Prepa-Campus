@@ -27,9 +27,17 @@ export default function TarifsPage() {
   const [selectedPackId, setSelectedPackId] = useState<string>('pack_reussite');
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [paymentBanner, setPaymentBanner] = useState<'success' | 'cancelled' | null>(null);
   const { language, t } = useLanguage();
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const status = params.get('payment');
+      if (status === 'success' || status === 'cancelled') {
+        setPaymentBanner(status);
+      }
+    }
     try {
       const supabase = createClient();
       supabase.auth.getUser().then(({ data }) => {
@@ -69,6 +77,29 @@ export default function TarifsPage() {
       <Navbar />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
+        {paymentBanner === 'success' && (
+          <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              {language === 'fr'
+                ? 'Paiement confirmé ! Vos simulations viennent d\'être créditées sur votre compte.'
+                : 'Payment confirmed! Your simulation credits have been added to your account.'}
+            </span>
+            <Link href="/entretien/preparation" className="underline font-bold text-white whitespace-nowrap">
+              {language === 'fr' ? 'Commencer →' : 'Start →'}
+            </Link>
+          </div>
+        )}
+        {paymentBanner === 'cancelled' && (
+          <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3">
+            <span>
+              {language === 'fr'
+                ? 'Paiement annulé. Aucun montant n\'a été débité — vous pouvez réessayer à tout moment.'
+                : 'Payment cancelled. No charge was made — you can try again anytime.'}
+            </span>
+          </div>
+        )}
+
         {/* Barre de retour rapide vers la simulation pour les candidats */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 rounded-2xl bg-[#0D121F] border border-blue-500/30 shadow-lg">
           <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-200">
@@ -416,7 +447,7 @@ export default function TarifsPage() {
           {t('pricing.footer')}
         </p>
 
-        <div className="flex items-center justify-center gap-4 text-[11px] text-slate-400 pt-1">
+        <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400 pt-1">
           <Link href="/tarifs" className="hover:text-white transition">
             {language === 'fr' ? 'Tarifs' : 'Pricing'}
           </Link>
@@ -427,6 +458,20 @@ export default function TarifsPage() {
           <span>•</span>
           <Link href="/dashboard" className="hover:text-white transition">
             {language === 'fr' ? 'Tableau de bord' : 'Dashboard'}
+          </Link>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500 pt-1">
+          <Link href="/mentions-legales" className="hover:text-[#38BDF8] transition">
+            {language === 'fr' ? 'Mentions légales' : 'Legal Notice'}
+          </Link>
+          <span>•</span>
+          <Link href="/cgu" className="hover:text-[#38BDF8] transition">
+            {language === 'fr' ? 'CGU / CGV' : 'Terms & Conditions'}
+          </Link>
+          <span>•</span>
+          <Link href="/confidentialite" className="hover:text-[#38BDF8] transition">
+            {language === 'fr' ? 'Confidentialité' : 'Privacy Policy'}
           </Link>
         </div>
       </footer>

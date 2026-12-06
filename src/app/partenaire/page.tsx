@@ -504,13 +504,22 @@ export default function PartnerPortalPage() {
                   <span>Devenir Agence Partenaire</span>
                 </a>
                 {!authenticated && (
-                  <Link
-                    href="/auth/connexion?redirectTo=/partenaire"
-                    className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-sm transition"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>Connexion Espace Agence</span>
-                  </Link>
+                  <>
+                    <Link
+                      href="/auth/inscription?type=partenaire&redirectTo=/partenaire"
+                      className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-sm shadow-xl shadow-blue-500/25 transition"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Activer mon accès Agence</span>
+                    </Link>
+                    <Link
+                      href="/auth/connexion?redirectTo=/partenaire"
+                      className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-sm transition"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      <span>Connexion Espace Agence</span>
+                    </Link>
+                  </>
                 )}
               </div>
             </div>

@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { checkFreeTestAccess } from '@/lib/auth/admin';
 import { CardPaymentSchema, getPackDetails } from '@/lib/validations/payment';
 import { normalizePartnerCode, PARTNER_COOKIE_NAME } from '@/lib/partners/config';
+import { CONTACT_CONFIG } from '@/config/contact';
 
 /**
  * POST /api/payments/card
@@ -58,6 +60,22 @@ export async function POST(request: NextRequest) {
         { success: false, error: 'Pack de simulations payant non valide.' },
         { status: 400 }
       );
+    }
+
+    const isStripeLive = Boolean(process.env.STRIPE_SECRET_KEY);
+    const isProd = process.env.NODE_ENV === 'production';
+    if (isProd && !isStripeLive) {
+      const canFreeTest = await checkFreeTestAccess(supabase, user);
+      if (!canFreeTest) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'STRIPE_PENDING',
+            error: `Le paiement automatique par carte (Stripe) est en cours d'activation. Veuillez régler par Wave ou Orange Money au +${CONTACT_CONFIG.whatsappNumber} puis activer votre code prépayé.`,
+          },
+          { status: 503 }
+        );
+      }
     }
 
     // Détection de la marque de carte (Visa, Mastercard ou Carte Internationale)

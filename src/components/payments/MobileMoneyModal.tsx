@@ -15,9 +15,11 @@ import {
   Lock,
   Globe2,
   Ticket,
-  Tag
+  Tag,
+  MessageCircle
 } from 'lucide-react';
 import { PRICING_PACKS, SUPPORTED_OPERATORS } from '@/config/pricing';
+import { CONTACT_CONFIG } from '@/config/contact';
 import { useLanguage } from '@/lib/i18n/LanguageContext';
 import { normalizePartnerCode, PARTNER_STORAGE_KEY } from '@/lib/partners/config';
 import { VoucherRedeemCard } from '@/components/payments/VoucherRedeemCard';
@@ -39,9 +41,19 @@ export function MobileMoneyModal({
   const { language, t } = useLanguage();
   const isEn = language === 'en';
 
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'mobile_money' | 'voucher'>('card');
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'mobile_money' | 'voucher'>('mobile_money');
   const [selectedPackId, setSelectedPackId] = useState<string>(defaultPackId);
   const [selectedOperatorId, setSelectedOperatorId] = useState<string>('wave_sn');
+  const [canFreeTest, setCanFreeTest] = useState(false);
+  const [gateways, setGateways] = useState<{
+    stripe: boolean;
+    paydunya: boolean;
+    mobileMoneyLive: boolean;
+  }>({
+    stripe: false,
+    paydunya: false,
+    mobileMoneyLive: false,
+  });
 
   // Code partenaire / affiliation (pré-rempli automatiquement si arrivé via ?ref=CODE)
   const [partnerCode, setPartnerCode] = useState('');
@@ -64,6 +76,28 @@ export function MobileMoneyModal({
         setPartnerCode(stored);
       }
     }
+    if (isOpen) {
+      fetch('/api/credits')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data) setCanFreeTest(Boolean(data.canFreeTest));
+        })
+        .catch(() => {});
+
+      fetch('/api/payments/mobile-money')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.gateways) {
+            setGateways({
+              stripe: Boolean(data.gateways.stripe),
+              paydunya: Boolean(data.gateways.paydunya),
+              mobileMoneyLive: Boolean(data.gateways.mobileMoneyLive),
+            });
+          }
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultPackId, isOpen]);
 
   // Validation en direct du code partenaire saisi
@@ -236,6 +270,60 @@ export function MobileMoneyModal({
     } catch {
       setErrorMessage(isEn ? 'Network error. Please check your connection.' : 'Erreur réseau. Vérifiez votre connexion internet.');
     } finally {
+      setLoading(false);
+    }
+  };
+
+  // Redirection Stripe Checkout officielle (Carte Bancaire Internationale PCI-DSS)
+  const handleStripeCheckout = async () => {
+    setErrorMessage(null);
+    if (currentPack.priceCFA <= 0) return;
+    setLoading(true);
+    try {
+      const res = await fetch('/api/payments/stripe/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          packId: currentPack.id,
+          partnerCode: normalizePartnerCode(partnerCode) || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.checkoutUrl) {
+        setErrorMessage(data.error || (isEn ? 'Unable to start Stripe checkout.' : 'Impossible de démarrer le paiement Stripe.'));
+        setLoading(false);
+        return;
+      }
+      window.location.href = data.checkoutUrl;
+    } catch {
+      setErrorMessage(isEn ? 'Network error. Please check your connection.' : 'Erreur réseau. Vérifiez votre connexion internet.');
+      setLoading(false);
+    }
+  };
+
+  // Redirection PayDunya officielle (Wave, Orange Money, MTN, Free Money)
+  const handlePaydunyaCheckout = async () => {
+    setErrorMessage(null);
+    if (currentPack.priceCFA <= 0) return;
+    setLoading(true);
+    try {
+      const res = await fetch('/api/payments/paydunya/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          packId: currentPack.id,
+          partnerCode: normalizePartnerCode(partnerCode) || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.checkoutUrl) {
+        setErrorMessage(data.error || (isEn ? 'Unable to start PayDunya checkout.' : 'Impossible de démarrer le paiement PayDunya.'));
+        setLoading(false);
+        return;
+      }
+      window.location.href = data.checkoutUrl;
+    } catch {
+      setErrorMessage(isEn ? 'Network error. Please check your connection.' : 'Erreur réseau. Vérifiez votre connexion internet.');
       setLoading(false);
     }
   };
@@ -529,7 +617,71 @@ export function MobileMoneyModal({
             </div>
 
             {/* FORMULAIRE 1 : CARTE BANCAIRE (VISA / MASTERCARD) */}
-            {paymentMethod === 'card' && (
+            {paymentMethod === 'card' && !gateways.stripe && !canFreeTest && (
+              <div className="p-5 rounded-2xl bg-[#121827] border border-blue-500/30 space-y-4 text-center animate-in fade-in duration-150">
+                <div className="w-12 h-12 rounded-2xl bg-blue-500/15 border border-blue-500/30 text-[#38BDF8] flex items-center justify-center mx-auto">
+                  <CreditCard className="w-6 h-6" />
+                </div>
+                <div className="space-y-1.5">
+                  <h4 className="text-sm font-bold text-white">
+                    {isEn ? 'Stripe Card Payment Activating Soon' : 'Paiement par Carte (Stripe) bientôt activé'}
+                  </h4>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {isEn
+                      ? 'Automatic card checkout is currently being finalized. Use Wave / Orange Money or a Prepaid Code right now for instant access.'
+                      : 'Le paiement automatique par carte bancaire est en cours de finalisation. Utilisez Wave / Orange Money ou un Code Prépayé pour activer vos crédits dès maintenant.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setPaymentMethod('mobile_money'); setErrorMessage(null); }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs shadow-lg shadow-blue-500/25 transition cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>{isEn ? 'Pay with Wave / Orange Money' : 'Payer par Wave ou Orange Money'}</span>
+                </button>
+              </div>
+            )}
+
+            {paymentMethod === 'card' && gateways.stripe && (
+              <div className="p-5 rounded-2xl bg-[#121827] border border-blue-500/30 space-y-4 animate-in fade-in duration-150">
+                <div className="p-3 rounded-xl bg-[#05070E] border border-white/10 text-[11px] text-slate-300 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Globe2 className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    {isEn ? 'Visa, Mastercard, Apple Pay • Stripe Secure' : 'Visa, Mastercard, Apple Pay • Paiement Stripe'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-[10px] font-bold text-[#38BDF8]">VISA</span>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-bold text-amber-300">MC</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleStripeCheckout}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-xs sm:text-sm shadow-xl shadow-blue-500/30 transition disabled:opacity-50 cursor-pointer"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{isEn ? 'Redirecting to Stripe...' : 'Redirection vers Stripe...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="w-4 h-4" />
+                      <span>{isEn ? `Pay ~${currentPack.priceEUR} € with Card (Stripe)` : `Payer ~${currentPack.priceEUR} € par Carte (Stripe)`}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+                <div className="flex items-center justify-center gap-3 text-[11px] text-slate-400">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{isEn ? 'Instant credit unlock via Stripe Checkout' : 'Crédits activés automatiquement après paiement'}</span>
+                </div>
+              </div>
+            )}
+
+            {paymentMethod === 'card' && !gateways.stripe && canFreeTest && (
               <form onSubmit={handleCardPayment} className="space-y-4 animate-in fade-in duration-150">
                 <div className="p-3 rounded-2xl bg-[#121827] border border-white/10 text-[11px] text-slate-300 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-medium">
@@ -640,21 +792,119 @@ export function MobileMoneyModal({
                   </span>
                 </div>
 
-                <div className="pt-2 text-center border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={handleQuickTestRecharge}
-                    className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-bold underline transition cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{isEn ? '🎁 Activate 10 test simulations (Free)' : '🎁 Activer 10 simulations de test gratuites'}</span>
-                  </button>
-                </div>
+                {canFreeTest && (
+                  <div className="pt-2 text-center border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={handleQuickTestRecharge}
+                      className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-bold underline transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isEn ? '🎁 Activate 10 test simulations (Admin)' : '🎁 Activer 10 simulations de test (Admin)'}</span>
+                    </button>
+                  </div>
+                )}
               </form>
             )}
 
             {/* FORMULAIRE 2 : MOBILE MONEY */}
-            {paymentMethod === 'mobile_money' && (
+            {paymentMethod === 'mobile_money' && !gateways.mobileMoneyLive && !canFreeTest && (
+              <div className="p-5 rounded-2xl bg-[#121827] border border-emerald-500/30 space-y-4 animate-in fade-in duration-150">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-bold text-white">
+                      {isEn ? 'Pay via Wave or Orange Money' : 'Paiement direct par Wave ou Orange Money'}
+                    </h4>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {isEn
+                        ? 'Send the pack amount below via Wave or Orange Money, send your screenshot on WhatsApp, and receive your instant activation code.'
+                        : 'Envoyez le montant du pack choisi via Wave ou Orange Money au numéro officiel ci-dessous, puis recevez votre code d\'activation immédiat sur WhatsApp.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#05070E] border border-white/10 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-slate-300">
+                    <span>{isEn ? 'Selected Pack:' : 'Pack sélectionné :'}</span>
+                    <strong className="text-white">{currentPack.name} ({currentPack.credits} {currentPack.credits > 1 ? 'simus' : 'simu'})</strong>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-300">
+                    <span>{isEn ? 'Amount to send:' : 'Montant à envoyer :'}</span>
+                    <strong className="text-emerald-400 text-sm">{currentPack.priceCFA.toLocaleString('fr-FR')} FCFA</strong>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-300 pt-1 border-t border-white/10">
+                    <span>{isEn ? 'Wave / Orange Money No.:' : 'N° Wave / Orange Money :'}</span>
+                    <strong className="text-[#38BDF8] font-mono text-sm">+{CONTACT_CONFIG.whatsappNumber.replace(/(\d{3})(\d{2})(\d{3})(\d{2})(\d{2})/, '$1 $2 $3 $4 $5')}</strong>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <a
+                    href={`https://wa.me/${CONTACT_CONFIG.whatsappNumber}?text=${encodeURIComponent(`Bonjour, je viens d'envoyer ${currentPack.priceCFA.toLocaleString('fr-FR')} FCFA par Wave/Orange Money pour le ${currentPack.name} (${currentPack.credits} simulation(s)) sur PrépaCampus. Merci de m'envoyer mon code d'activation !`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-emerald-500/25 transition active:scale-95"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>{isEn ? 'Send proof on WhatsApp' : 'Envoyer ma preuve sur WhatsApp'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => { setPaymentMethod('voucher'); setErrorMessage(null); }}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0066FF]/15 hover:bg-[#0066FF]/25 border border-[#0066FF]/40 text-[#38BDF8] font-bold text-xs transition cursor-pointer"
+                  >
+                    <Ticket className="w-4 h-4" />
+                    <span>{isEn ? 'I already have a code → Activate' : 'J\'ai déjà reçu mon code → Activer mes crédits'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {paymentMethod === 'mobile_money' && gateways.paydunya && (
+              <div className="p-5 rounded-2xl bg-[#121827] border border-emerald-500/30 space-y-4 animate-in fade-in duration-150">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-bold text-white">
+                      {isEn ? 'Instant Mobile Money (PayDunya)' : 'Paiement Mobile Money Automatique (PayDunya)'}
+                    </h4>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {isEn
+                        ? 'Pay instantly via Wave, Orange Money, MTN MoMo or Free Money. Your simulations are credited immediately.'
+                        : 'Réglez instantanément par Wave, Orange Money, MTN MoMo ou Free Money. Vos crédits sont ajoutés automatiquement.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handlePaydunyaCheckout}
+                  className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shadow-xl shadow-emerald-500/25 transition disabled:opacity-50 cursor-pointer"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{isEn ? 'Opening PayDunya...' : 'Ouverture de PayDunya...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Smartphone className="w-4 h-4" />
+                      <span>{isEn ? `Pay ${currentPack.priceCFA.toLocaleString('fr-FR')} FCFA via PayDunya` : `Payer ${currentPack.priceCFA.toLocaleString('fr-FR')} FCFA (Wave / OM)`}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {paymentMethod === 'mobile_money' && !gateways.paydunya && (gateways.mobileMoneyLive || canFreeTest) && (
               <form onSubmit={handleMobileMoneyPayment} className="space-y-4 animate-in fade-in duration-150">
                 {/* Choix de l'opérateur */}
                 <div>
@@ -739,16 +989,18 @@ export function MobileMoneyModal({
                   </span>
                 </div>
 
-                <div className="pt-2 text-center border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={handleQuickTestRecharge}
-                    className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-bold underline transition cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{isEn ? '🎁 Activate 10 test simulations (Free)' : '🎁 Activer 10 simulations de test gratuites'}</span>
-                  </button>
-                </div>
+                {canFreeTest && (
+                  <div className="pt-2 text-center border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={handleQuickTestRecharge}
+                      className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-bold underline transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isEn ? '🎁 Activate 10 test simulations (Admin)' : '🎁 Activer 10 simulations de test (Admin)'}</span>
+                    </button>
+                  </div>
+                )}
               </form>
             )}
               </>

@@ -27,6 +27,7 @@ function InscriptionForm() {
   const searchParams = useSearchParams();
   const rawRedirect = searchParams.get('redirectTo') || '/';
   const redirectTo = (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) ? rawRedirect : '/';
+  const isPartnerMode = searchParams.get('type') === 'partenaire' || redirectTo === '/partenaire';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -157,15 +158,16 @@ function InscriptionForm() {
 
     try {
       const supabase = createClient();
+      const signUpData = isPartnerMode
+        ? { account_type: 'partner' }
+        : { credits_balance: 1, has_welcome_credit: true };
+
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
-          data: {
-            credits_balance: 1,
-            has_welcome_credit: true,
-          },
+          data: signUpData,
         },
       });
 
@@ -176,30 +178,36 @@ function InscriptionForm() {
       }
 
       if (data.session) {
-        // Initialisation immédiate du solde de 1 crédit offert
-        try {
-          await supabase.from('user_credits').insert({
-            user_id: data.session.user.id,
-            balance: 1,
-          });
-        } catch {
-          // Tolérance si trigger Supabase ou déjà existant
-        }
-        try {
-          localStorage.setItem('campus_france_credits_balance', '1');
-        } catch {
-          // Tolérance
+        if (!isPartnerMode) {
+          // Initialisation immédiate du solde de 1 crédit offert pour les étudiants
+          try {
+            await supabase.from('user_credits').insert({
+              user_id: data.session.user.id,
+              balance: 1,
+            });
+          } catch {
+            // Tolérance si trigger Supabase ou déjà existant
+          }
+          try {
+            localStorage.setItem('campus_france_credits_balance', '1');
+          } catch {
+            // Tolérance
+          }
         }
 
         // Connexion immédiate si confirmation d'email désactivée
-        window.location.href = redirectTo;
+        window.location.href = isPartnerMode ? '/partenaire' : redirectTo;
         return;
       } else {
         // Confirmation d'email requise par le projet Supabase
         setSuccessMessage(
-          language === 'fr'
-            ? 'Votre compte a été créé avec succès ! Un e-mail de confirmation vient de vous être envoyé. Veuillez cliquer sur le lien reçu pour commencer votre première simulation.'
-            : 'Account created successfully! A confirmation email has been sent to you. Please click the link received to begin your first simulation.'
+          isPartnerMode
+            ? (language === 'fr'
+                ? 'Votre accès agence a bien été créé ! Cliquez sur le lien reçu par e-mail pour ouvrir votre tableau de bord Partenaire.'
+                : 'Your partner account has been created! Click the confirmation link sent by email to open your Partner Dashboard.')
+            : (language === 'fr'
+                ? 'Votre compte a été créé avec succès ! Un e-mail de confirmation vient de vous être envoyé. Veuillez cliquer sur le lien reçu pour commencer votre première simulation.'
+                : 'Account created successfully! A confirmation email has been sent to you. Please click the link received to begin your first simulation.')
         );
         setLoading(false);
       }
@@ -231,17 +239,31 @@ function InscriptionForm() {
 
         {/* Titre & Sous-titre */}
         <div className="text-center">
-          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/30 text-[#38BDF8] text-[11px] sm:text-xs font-semibold mb-2">
+          <div className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] sm:text-xs font-semibold mb-2 ${
+            isPartnerMode
+              ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
+              : 'bg-blue-500/15 border border-blue-500/30 text-[#38BDF8]'
+          }`}>
             <Sparkles className="w-3 h-3" />
-            <span>1ère simulation d'entretien offerte</span>
+            <span>
+              {isPartnerMode
+                ? (language === 'fr' ? 'Espace Agence Partenaire B2B' : 'B2B Partner Agency Portal')
+                : "1ère simulation d'entretien offerte"}
+            </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-            {language === 'fr' ? 'Créer votre compte' : 'Create your account'}
+            {isPartnerMode
+              ? (language === 'fr' ? 'Activer votre Espace Agence' : 'Activate your Agency Account')
+              : (language === 'fr' ? 'Créer votre compte' : 'Create your account')}
           </h1>
           <p className="mt-1 text-xs text-slate-400 max-w-sm mx-auto">
-            {language === 'fr'
-              ? 'Préparez votre entretien Campus France avec le simulateur IA vocal.'
-              : 'Prepare for your Campus France interview with the AI voice simulator.'}
+            {isPartnerMode
+              ? (language === 'fr'
+                  ? "Utilisez l'e-mail partenaire enregistré par PrépaCampus pour définir votre mot de passe."
+                  : 'Use your registered partner email to set your password and open your portal.')
+              : (language === 'fr'
+                  ? 'Préparez votre entretien Campus France avec le simulateur IA vocal.'
+                  : 'Prepare for your Campus France interview with the AI voice simulator.')}
           </p>
         </div>
       </div>
@@ -259,10 +281,12 @@ function InscriptionForm() {
                 </span>
               </div>
               <Link
-                href="/dashboard"
+                href={isPartnerMode ? '/partenaire' : '/dashboard'}
                 className="px-3 py-1 rounded-lg bg-[#0066FF] hover:bg-[#0052CC] text-white font-semibold text-xs transition whitespace-nowrap shrink-0 shadow-sm"
               >
-                {language === 'fr' ? 'Mon Dashboard →' : 'My Dashboard →'}
+                {isPartnerMode
+                  ? (language === 'fr' ? 'Mon Espace Agence →' : 'My Agency Portal →')
+                  : (language === 'fr' ? 'Mon Dashboard →' : 'My Dashboard →')}
               </Link>
             </div>
           )}
@@ -294,9 +318,13 @@ function InscriptionForm() {
 
                 <div className="p-3.5 rounded-xl bg-[#121827] border border-white/10 text-xs text-slate-300 space-y-2 leading-relaxed">
                   <p>
-                    {language === 'fr'
-                      ? 'Cliquez sur le lien reçu pour activer votre compte et débloquer immédiatement votre simulation offerte.'
-                      : 'Click the link in the email to activate your account and access your free simulation.'}
+                    {isPartnerMode
+                      ? (language === 'fr'
+                          ? 'Cliquez sur le lien reçu pour activer votre accès et consulter votre tableau de bord Partenaire.'
+                          : 'Click the link in the email to activate your partner access.')
+                      : (language === 'fr'
+                          ? 'Cliquez sur le lien reçu pour activer votre compte et débloquer immédiatement votre simulation offerte.'
+                          : 'Click the link in the email to activate your account and access your free simulation.')}
                   </p>
                   <p className="text-amber-300/90 flex items-center gap-1.5 font-medium">
                     <span>⚠️</span>
@@ -496,18 +524,37 @@ function InscriptionForm() {
 
                 {/* Avantages inclus */}
                 <div className="pt-0.5 pb-0.5 space-y-1">
-                  <div className="flex items-center gap-2 text-[11px] text-slate-300">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Première simulation vocale offerte</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] text-slate-300">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Questions officielles Campus France 2025</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] text-slate-300">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Sans engagement ni carte bancaire</span>
-                  </div>
+                  {isPartnerMode ? (
+                    <>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Accès direct à votre tableau de bord Partenaire</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Lien d&apos;affiliation, filleuls &amp; suivi des commissions (20%–25%)</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Gestion et distribution de vos codes prépayés</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Première simulation vocale offerte</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Questions officielles Campus France 2025</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Sans engagement ni carte bancaire</span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Bouton de soumission principal */}
@@ -519,11 +566,15 @@ function InscriptionForm() {
                   {loading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{language === 'fr' ? 'Création de votre compte...' : 'Creating your account...'}</span>
+                      <span>{language === 'fr' ? 'Création en cours...' : 'Creating account...'}</span>
                     </>
                   ) : (
                     <>
-                      <span>{language === 'fr' ? 'Créer mon compte gratuitement' : 'Create free account'}</span>
+                      <span>
+                        {isPartnerMode
+                          ? (language === 'fr' ? 'Activer mon espace Agence' : 'Activate Agency Access')
+                          : (language === 'fr' ? 'Créer mon compte gratuitement' : 'Create free account')}
+                      </span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}

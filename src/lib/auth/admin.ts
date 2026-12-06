@@ -55,3 +55,26 @@ export async function checkAdminStatus(
     return { isAdmin: isEnvAdminEmail(user.email), schemaReady: true };
   }
 }
+
+const FREE_TEST_WHITELIST_EMAILS = ['fatou442@gmail.com'];
+
+/**
+ * Vérifie si l'utilisateur est autorisé à utiliser les recharges gratuites de test
+ * (compte administrateur ou e-mail de test autorisé explicitement).
+ */
+export async function checkFreeTestAccess(
+  supabase: SupabaseClient,
+  user: User | null
+): Promise<boolean> {
+  if (!user || !user.email) {
+    return false;
+  }
+
+  const normalizedEmail = user.email.trim().toLowerCase();
+  if (FREE_TEST_WHITELIST_EMAILS.includes(normalizedEmail)) {
+    return true;
+  }
+
+  const { isAdmin } = await checkAdminStatus(supabase, user);
+  return isAdmin;
+}
