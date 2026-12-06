@@ -50,6 +50,7 @@ public/girl-with-glasses-raw.png
 # draft assets from image generation experiments (keep only production assets)
 public/hero-*
 !public/hero-authentic-paris-flipped-hd.jpg
+!public/hero-authentic-paris-master.jpg
 public/avatar-*
 !public/avatar-ref-aissatou-sow.png
 !public/avatar-ref-ibrahima.png
