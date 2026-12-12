@@ -132,6 +132,7 @@ interface StudentRow {
 type StudentFilter = 'ALL' | 'ZERO_SIMU' | 'INCOMPLETE_PROFILE' | 'ZERO_CREDIT';
 
 const RELANCE_STORAGE_KEY = 'prepacampus_relanced_students_v1';
+const GMAIL_SENDER_ACCOUNT = 'prepacampus4@gmail.com';
 
 const RELANCE_TEMPLATES = [
   {
@@ -578,6 +579,23 @@ export default function AdminDashboardPage() {
     const to = emails.length === 1 ? encodeURIComponent(emails[0]) : '';
     const bcc = emails.length > 1 ? `&bcc=${encodeURIComponent(emails.join(','))}` : '';
     return `mailto:${to}?subject=${encodeURIComponent(relanceSubject)}&body=${encodeURIComponent(relanceMessage)}${bcc}`;
+  };
+
+  const buildGmailWebHref = () => {
+    const emails = relanceTargets.map((s) => s.email).filter(Boolean);
+    const params = new URLSearchParams({
+      view: 'cm',
+      fs: '1',
+      authuser: GMAIL_SENDER_ACCOUNT,
+      su: relanceSubject,
+      body: relanceMessage,
+    });
+    if (emails.length === 1) {
+      params.set('to', emails[0]);
+    } else if (emails.length > 1) {
+      params.set('bcc', emails.join(','));
+    }
+    return `https://mail.google.com/mail/?${params.toString()}`;
   };
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://prepas-campus.vercel.app';
@@ -1680,9 +1698,10 @@ export default function AdminDashboardPage() {
             )}
 
             {resendConfigured === false && (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
-                <strong>Envoi automatique Resend en attente (`RESEND_API_KEY` non configurée sur Vercel) :</strong>{' '}
-                utilisez le bouton <strong>« Ouvrir dans Mail / Gmail »</strong> ci-dessous pour envoyer immédiatement depuis votre propre messagerie, ou <strong>« Copier le message »</strong>.
+              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-slate-200 leading-relaxed">
+                Envoi direct configuré pour votre compte Gmail{' '}
+                <strong className="text-[#38BDF8]">{GMAIL_SENDER_ACCOUNT}</strong> : cliquez sur{' '}
+                <strong>« Ouvrir dans Gmail »</strong> pour rédiger et envoyer en 1 clic dans votre navigateur.
               </div>
             )}
 
@@ -1726,7 +1745,7 @@ export default function AdminDashboardPage() {
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={async () => {
@@ -1734,33 +1753,49 @@ export default function AdminDashboardPage() {
                   markRelanced(relanceTargets.map((t) => t.email));
                   showToast('success', 'Message copié et marqué comme relancé !');
                 }}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
-                <span>{copiedKey === 'relance-copy' ? 'Copié !' : 'Copier le message'}</span>
+                <span>{copiedKey === 'relance-copy' ? 'Copié !' : 'Copier'}</span>
               </button>
 
               <a
                 href={buildMailtoHref()}
                 onClick={() => {
                   markRelanced(relanceTargets.map((t) => t.email));
-                  showToast('success', 'Brouillon ouvert dans votre messagerie.');
+                  showToast('success', 'Brouillon ouvert dans votre appli Mail.');
                 }}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-extrabold shadow-lg shadow-blue-500/20 transition"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 text-xs font-bold transition"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Ouvrir dans Mail / Gmail</span>
+                <Mail className="w-3.5 h-3.5" />
+                <span>Appli Mail</span>
               </a>
 
-              <button
-                type="button"
-                disabled={sendingRelance || resendConfigured === false}
-                onClick={handleSendRelanceResend}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              <a
+                href={buildGmailWebHref()}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  markRelanced(relanceTargets.map((t) => t.email));
+                  showToast('success', `Gmail (${GMAIL_SENDER_ACCOUNT}) ouvert dans un nouvel onglet !`);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-extrabold shadow-lg shadow-blue-500/25 transition"
               >
-                {sendingRelance ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                <span>Envoyer Auto (Resend)</span>
-              </button>
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ouvrir dans Gmail ({GMAIL_SENDER_ACCOUNT})</span>
+              </a>
+
+              {resendConfigured && (
+                <button
+                  type="button"
+                  disabled={sendingRelance}
+                  onClick={handleSendRelanceResend}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition cursor-pointer disabled:opacity-45"
+                >
+                  {sendingRelance ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  <span>Envoyer Auto</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
