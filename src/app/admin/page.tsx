@@ -27,6 +27,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   Mail,
+  Send,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { PRICING_PACKS } from '@/config/pricing';
 import {
@@ -126,6 +129,62 @@ interface StudentRow {
   partner_code: string | null;
 }
 
+type StudentFilter = 'ALL' | 'ZERO_SIMU' | 'INCOMPLETE_PROFILE' | 'ZERO_CREDIT';
+
+const RELANCE_STORAGE_KEY = 'prepacampus_relanced_students_v1';
+
+const RELANCE_TEMPLATES = [
+  {
+    id: 'free_trial',
+    label: '1ère simulation non utilisée',
+    subject: 'Votre simulation Campus France offerte vous attend sur PrépaCampus',
+    body: `Bonjour,
+
+Vous avez créé votre compte sur PrépaCampus, mais vous n'avez pas encore lancé votre 1ère simulation vocale offerte.
+
+Votre entretien Campus France demande de la pratique à l'oral : en 5 minutes depuis votre téléphone ou ordinateur, notre jury IA analyse vos réponses et vous montre les points à corriger avant le jour J.
+
+Si quelque chose vous a bloqué (micro, inscription ou question), répondez simplement à ce message ou écrivez-nous sur WhatsApp (+221 76 484 40 51), je vous aide tout de suite.
+
+Reprendre ici : https://prepas-campus.vercel.app/entretien/preparation
+
+À très vite,
+Fatima • PrépaCampus`,
+  },
+  {
+    id: 'incomplete_profile',
+    label: 'Profil académique incomplet',
+    subject: 'Finalisez votre profil en 2 min pour tester votre entretien Campus France',
+    body: `Bonjour,
+
+Vous êtes à deux pas de tester votre entretien Campus France en conditions réelles ! Il ne vous reste qu'à terminer votre profil académique (2 minutes) pour lancer votre simulation offerte.
+
+Connectez-vous ici pour reprendre exactement là où vous vous êtes arrêté(e) :
+https://prepas-campus.vercel.app/profil
+
+Besoin d'un coup de main ? Répondez à cet e-mail ou contactez-nous sur WhatsApp (+221 76 484 40 51).
+
+Bonne préparation,
+Fatima • PrépaCampus`,
+  },
+  {
+    id: 'pack_upgrade',
+    label: 'Passer à un Pack Réussite / Intensif',
+    subject: 'Prêt(e) à viser 18/20 à votre entretien Campus France ?',
+    body: `Bonjour,
+
+Bravo pour votre entraînement sur PrépaCampus ! Plus votre rendez-vous approche, plus la répétition sur les questions pièges fait la différence.
+
+Avec le Pack Réussite (5 000 FCFA — 3 simulations + les 50 Vraies Questions Pièges) ou le Pack Intensif (9 000 FCFA — 6 simulations), vous sécurisez votre discours sans abonnement.
+
+Paiement rapide par Wave ou Orange Money au +221 76 484 40 51 ou directement sur :
+https://prepas-campus.vercel.app/tarifs
+
+Bon courage pour votre dossier,
+Fatima • PrépaCampus`,
+  },
+] as const;
+
 const fmtCFA = (n: number) => `${Math.round(n || 0).toLocaleString('fr-FR')} FCFA`;
 const fmtDate = (iso: string | null) => {
   if (!iso) return '—';
@@ -193,10 +252,18 @@ export default function AdminDashboardPage() {
   const [payoutRefMap, setPayoutRefMap] = useState<Record<string, string>>({});
   const [payingPartnerId, setPayingPartnerId] = useState<string | null>(null);
 
-  // Recherche étudiants & ajustement crédits
+  // Recherche étudiants, segments de relance & ajustement crédits
   const [studentSearch, setStudentSearch] = useState('');
+  const [studentFilter, setStudentFilter] = useState<StudentFilter>('ALL');
   const [adjustingStudentId, setAdjustingStudentId] = useState<string | null>(null);
-  const [relancingStudentId, setRelancingStudentId] = useState<string | null>(null);
+  const [resendConfigured, setResendConfigured] = useState<boolean | null>(null);
+  const [relanceModalOpen, setRelanceModalOpen] = useState(false);
+  const [relanceTargets, setRelanceTargets] = useState<StudentRow[]>([]);
+  const [relanceTemplateId, setRelanceTemplateId] = useState<string>('free_trial');
+  const [relanceSubject, setRelanceSubject] = useState<string>(RELANCE_TEMPLATES[0].subject);
+  const [relanceMessage, setRelanceMessage] = useState<string>(RELANCE_TEMPLATES[0].body);
+  const [sendingRelance, setSendingRelance] = useState(false);
+  const [relancedMap, setRelancedMap] = useState<Record<string, string>>({});
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -239,6 +306,24 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     loadData();
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(RELANCE_STORAGE_KEY);
+        if (raw) {
+          setRelancedMap(JSON.parse(raw));
+        }
+      } catch {
+        // Ignorer erreur localStorage
+      }
+    }
+    fetch('/api/admin/students/relance', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.resendConfigured === 'boolean') {
+          setResendConfigured(data.resendConfigured);
+        }
+      })
+      .catch(() => {});
   }, [loadData]);
 
   const handleCreatePartner = async (e: React.FormEvent) => {
@@ -406,30 +491,105 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleRelanceStudent = async (student: StudentRow) => {
-    setRelancingStudentId(student.id);
+  const markRelanced = (emails: string[]) => {
+    const nowIso = new Date().toISOString();
+    setRelancedMap((prev) => {
+      const next = { ...prev };
+      for (const em of emails) {
+        next[em.trim().toLowerCase()] = nowIso;
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(RELANCE_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignorer
+        }
+      }
+      return next;
+    });
+  };
+
+  const openRelanceModal = (targets: StudentRow[]) => {
+    if (targets.length === 0) {
+      showToast('error', 'Aucun étudiant à relancer dans ce filtre.');
+      return;
+    }
+    const first = targets[0];
+    const autoTemplateId =
+      targets.length === 1 && !first.profile_completed
+        ? 'incomplete_profile'
+        : targets.length === 1 && first.credits_balance <= 0
+          ? 'pack_upgrade'
+          : studentFilter === 'INCOMPLETE_PROFILE'
+            ? 'incomplete_profile'
+            : studentFilter === 'ZERO_CREDIT'
+              ? 'pack_upgrade'
+              : 'free_trial';
+
+    const tpl = RELANCE_TEMPLATES.find((t) => t.id === autoTemplateId) || RELANCE_TEMPLATES[0];
+    setRelanceTargets(targets);
+    setRelanceTemplateId(tpl.id);
+    setRelanceSubject(tpl.subject);
+    setRelanceMessage(tpl.body);
+    setRelanceModalOpen(true);
+  };
+
+  const handleSelectRelanceTemplate = (templateId: string) => {
+    const tpl = RELANCE_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    setRelanceTemplateId(tpl.id);
+    setRelanceSubject(tpl.subject);
+    setRelanceMessage(tpl.body);
+  };
+
+  const handleSendRelanceResend = async () => {
+    if (relanceTargets.length === 0) return;
+    setSendingRelance(true);
     try {
       const res = await fetch('/api/admin/students/relance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: student.email }),
+        body: JSON.stringify({
+          recipients: relanceTargets.map((s) => ({ email: s.email })),
+          customSubject: relanceSubject,
+          customMessage: relanceMessage,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
         showToast('error', data.error || 'Impossible d\'envoyer l\'e-mail de relance.');
         return;
       }
-      showToast('success', `E-mail de relance envoyé à ${student.email} !`);
+      markRelanced(relanceTargets.map((s) => s.email));
+      showToast(
+        'success',
+        `${data.sentCount || relanceTargets.length} e-mail(s) de relance envoyé(s) via Resend !`
+      );
+      setRelanceModalOpen(false);
     } catch {
       showToast('error', 'Erreur réseau lors de l\'envoi de la relance.');
     } finally {
-      setRelancingStudentId(null);
+      setSendingRelance(false);
     }
+  };
+
+  const buildMailtoHref = () => {
+    const emails = relanceTargets.map((s) => s.email).filter(Boolean);
+    const to = emails.length === 1 ? encodeURIComponent(emails[0]) : '';
+    const bcc = emails.length > 1 ? `&bcc=${encodeURIComponent(emails.join(','))}` : '';
+    return `mailto:${to}?subject=${encodeURIComponent(relanceSubject)}&body=${encodeURIComponent(relanceMessage)}${bcc}`;
   };
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://prepas-campus.vercel.app';
   const filteredVouchers = vouchers.filter((v) => voucherFilter === 'ALL' || v.status === voucherFilter);
+  const zeroSimuStudentsCount = students.filter((s) => s.interviews_count === 0).length;
+  const incompleteProfileCount = students.filter((s) => !s.profile_completed).length;
+  const zeroCreditCount = students.filter((s) => s.credits_balance <= 0).length;
+
   const filteredStudents = students.filter((s) => {
+    if (studentFilter === 'ZERO_SIMU' && s.interviews_count > 0) return false;
+    if (studentFilter === 'INCOMPLETE_PROFILE' && s.profile_completed) return false;
+    if (studentFilter === 'ZERO_CREDIT' && s.credits_balance > 0) return false;
     if (!studentSearch.trim()) return true;
     const q = studentSearch.toLowerCase();
     return (
@@ -1334,21 +1494,59 @@ export default function AdminDashboardPage() {
               <div className="p-5 rounded-3xl bg-[#0D121F] border border-white/10 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-extrabold text-white">Étudiants inscrits ({filteredStudents.length})</h3>
+                    <h3 className="text-sm font-extrabold text-white">Étudiants inscrits &amp; Relances ({filteredStudents.length})</h3>
                     <p className="text-xs text-slate-400">
-                      Consulte les comptes créés, leur agence d&apos;origine et ajoute des simulations en 1 clic.
+                      Repère les comptes inactifs, relance par e-mail (Resend ou Gmail/Mail) et ajuste les crédits en 1 clic.
                     </p>
                   </div>
-                  <div className="relative w-full sm:w-72">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={studentSearch}
-                      onChange={(e) => setStudentSearch(e.target.value)}
-                      placeholder="Rechercher email, pays, agence..."
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
-                    />
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                    {filteredStudents.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openRelanceModal(filteredStudents.slice(0, 50))}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Relancer ce segment ({Math.min(filteredStudents.length, 50)})</span>
+                      </button>
+                    )}
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={studentSearch}
+                        onChange={(e) => setStudentSearch(e.target.value)}
+                        placeholder="Rechercher email, pays, agence..."
+                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+                      />
+                    </div>
                   </div>
+                </div>
+
+                {/* Filtres segments de relance */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'ALL' as StudentFilter, label: `Tous (${students.length})` },
+                    { id: 'ZERO_SIMU' as StudentFilter, label: `À relancer • 0 simu (${zeroSimuStudentsCount})` },
+                    { id: 'INCOMPLETE_PROFILE' as StudentFilter, label: `Profil incomplet (${incompleteProfileCount})` },
+                    { id: 'ZERO_CREDIT' as StudentFilter, label: `0 crédit (${zeroCreditCount})` },
+                  ].map((f) => {
+                    const active = studentFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setStudentFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#0066FF] border-[#0066FF] text-white shadow-md shadow-blue-500/20'
+                            : 'bg-[#05070E] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="overflow-x-auto">
@@ -1367,10 +1565,21 @@ export default function AdminDashboardPage() {
                       {filteredStudents.map((s) => (
                         <tr key={s.id}>
                           <td className="py-3 pr-3">
-                            <p className="font-bold text-white">{s.email}</p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-bold text-white">{s.email}</p>
+                              {relancedMap[(s.email || '').toLowerCase()] && (
+                                <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/30 text-[#38BDF8] text-[10px] font-bold">
+                                  Relancé le {fmtDate(relancedMap[(s.email || '').toLowerCase()])}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-[11px] text-slate-400">
                               {s.country_residence || 'Pays non renseigné'}
                               {s.field_of_study ? ` • ${s.field_of_study}` : ''}
+                              {' • '}
+                              <span className={s.profile_completed ? 'text-emerald-400' : 'text-amber-300'}>
+                                {s.profile_completed ? 'Profil complet' : 'Profil incomplet'}
+                              </span>
                             </p>
                           </td>
                           <td className="py-3 px-3 text-slate-400 whitespace-nowrap">{fmtDate(s.created_at)}</td>
@@ -1400,16 +1609,11 @@ export default function AdminDashboardPage() {
                               ))}
                               <button
                                 type="button"
-                                disabled={relancingStudentId === s.id}
-                                onClick={() => handleRelanceStudent(s)}
-                                title={`Envoyer un e-mail de relance à ${s.email}`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 transition cursor-pointer disabled:opacity-40"
+                                onClick={() => openRelanceModal([s])}
+                                title={`Préparer et envoyer une relance à ${s.email}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 transition cursor-pointer"
                               >
-                                {relancingStudentId === s.id ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Mail className="w-3 h-3" />
-                                )}
+                                <Mail className="w-3 h-3" />
                                 <span>Relancer</span>
                               </button>
                             </div>
@@ -1430,6 +1634,137 @@ export default function AdminDashboardPage() {
           </>
         )}
       </main>
+
+      {/* Modal Centre de Relance Étudiants */}
+      {relanceModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !sendingRelance && setRelanceModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-3xl bg-[#0D121F] border border-emerald-500/35 p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Mail className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">
+                    Relancer {relanceTargets.length === 1 ? relanceTargets[0].email : `${relanceTargets.length} étudiants sélectionnés`}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Choisissez un modèle, personnalisez le message et envoyez via Resend ou votre appli Mail / Gmail.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !sendingRelance && setRelanceModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 flex items-center justify-center cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {relanceTargets.length > 1 && (
+              <div className="p-3 rounded-xl bg-[#05070E] border border-white/10 text-[11px] text-slate-300 flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {relanceTargets.map((t) => (
+                  <span key={t.id} className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-slate-200">
+                    {t.email}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {resendConfigured === false && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
+                <strong>Envoi automatique Resend en attente (`RESEND_API_KEY` non configurée sur Vercel) :</strong>{' '}
+                utilisez le bouton <strong>« Ouvrir dans Mail / Gmail »</strong> ci-dessous pour envoyer immédiatement depuis votre propre messagerie, ou <strong>« Copier le message »</strong>.
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Modèle de relance</label>
+              <div className="flex flex-wrap gap-2">
+                {RELANCE_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => handleSelectRelanceTemplate(tpl.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      relanceTemplateId === tpl.id
+                        ? 'bg-[#0066FF] border-[#0066FF] text-white'
+                        : 'bg-[#05070E] border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-300">Objet de l&apos;e-mail</label>
+              <input
+                type="text"
+                value={relanceSubject}
+                onChange={(e) => setRelanceSubject(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-white focus:border-[#0066FF] focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-300">Message</label>
+              <textarea
+                rows={8}
+                value={relanceMessage}
+                onChange={(e) => setRelanceMessage(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#05070E] border border-white/15 text-xs text-slate-100 leading-relaxed focus:border-[#0066FF] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await copyText(`${relanceSubject}\n\n${relanceMessage}`, 'relance-copy');
+                  markRelanced(relanceTargets.map((t) => t.email));
+                  showToast('success', 'Message copié et marqué comme relancé !');
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{copiedKey === 'relance-copy' ? 'Copié !' : 'Copier le message'}</span>
+              </button>
+
+              <a
+                href={buildMailtoHref()}
+                onClick={() => {
+                  markRelanced(relanceTargets.map((t) => t.email));
+                  showToast('success', 'Brouillon ouvert dans votre messagerie.');
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-extrabold shadow-lg shadow-blue-500/20 transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ouvrir dans Mail / Gmail</span>
+              </a>
+
+              <button
+                type="button"
+                disabled={sendingRelance || resendConfigured === false}
+                onClick={handleSendRelanceResend}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {sendingRelance ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>Envoyer Auto (Resend)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de confirmation de suppression d'une agence partenaire */}
       {partnerToDelete && (

@@ -20,7 +20,7 @@ vi.mock('@/lib/auth/admin', () => ({
 import { verifyStripeSignature, verifyPaydunyaHash } from '@/lib/payments/webhookVerify';
 import { POST as paydunyaCheckoutPost } from '@/app/api/payments/paydunya/checkout/route';
 import { POST as stripeCheckoutPost } from '@/app/api/payments/stripe/checkout/route';
-import { POST as relancePost } from '@/app/api/admin/students/relance/route';
+import { GET as relanceGet, POST as relancePost } from '@/app/api/admin/students/relance/route';
 import { isResendConfigured, sendWelcomeEmail } from '@/lib/email/resend';
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';
@@ -159,6 +159,48 @@ describe('Paiements Webhooks, Relance Email & SEO PrépaCampus', () => {
       );
       expect(r503.status).toBe(503);
       expect((await r503.json()).code).toBe('RESEND_NOT_CONFIGURED');
+    });
+
+    it('retourne resendConfigured sur GET et déduplique les lots sur POST /api/admin/students/relance', async () => {
+      delete process.env.RESEND_API_KEY;
+      mockGetUser.mockResolvedValueOnce({
+        data: { user: { id: 'u-admin', email: 'admin@example.com' } },
+      });
+      mockCheckAdminStatus.mockResolvedValueOnce({ isAdmin: true, schemaReady: true });
+      const gRes = await relanceGet();
+      expect(gRes.status).toBe(200);
+      expect(await gRes.json()).toEqual({ resendConfigured: false });
+
+      process.env.RESEND_API_KEY = 're_test_12345';
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(JSON.stringify({ id: 'email_99' }), { status: 200 }));
+
+      mockGetUser.mockResolvedValueOnce({
+        data: { user: { id: 'u-admin', email: 'admin@example.com' } },
+      });
+      mockCheckAdminStatus.mockResolvedValueOnce({ isAdmin: true, schemaReady: true });
+
+      const batchRes = await relancePost(
+        new NextRequest('http://localhost:3000/api/admin/students/relance', {
+          method: 'POST',
+          body: JSON.stringify({
+            recipients: [
+              { email: 'awa@example.com' },
+              { email: 'AWA@example.com' },
+              { email: 'moussa@example.com' },
+            ],
+            customSubject: 'Objet test',
+            customMessage: 'Message test personnalisé',
+          }),
+        })
+      );
+      expect(batchRes.status).toBe(200);
+      const batchJson = await batchRes.json();
+      expect(batchJson.sentCount).toBe(2);
+      expect(batchJson.failedCount).toBe(0);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      fetchSpy.mockRestore();
     });
   });
 

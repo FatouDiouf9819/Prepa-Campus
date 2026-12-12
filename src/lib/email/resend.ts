@@ -261,10 +261,12 @@ export async function sendPackReceiptEmail({
 export async function sendFollowUpRelanceEmail({
   to,
   fullName,
+  customSubject,
   customMessage,
 }: {
   to: string;
   fullName?: string | null;
+  customSubject?: string | null;
   customMessage?: string | null;
 }): Promise<SendEmailResult> {
   const greeting = fullName?.trim()
@@ -289,9 +291,13 @@ export async function sendFollowUpRelanceEmail({
       </p>
     `;
 
+  const resolvedSubject =
+    customSubject?.trim() ||
+    'PrépaCampus — Continuez votre préparation à l’entretien Campus France';
+
   const html = wrapEmailLayout({
     preheader: 'Votre préparation à l’entretien Campus France vous attend sur PrépaCampus.',
-    heading: 'Poursuivez votre préparation Campus France',
+    heading: resolvedSubject,
     bodyHtml: `
       <p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#334155;">${greeting}</p>
       ${messageParagraphs}
@@ -301,7 +307,7 @@ export async function sendFollowUpRelanceEmail({
 
   return sendEmail({
     to,
-    subject: 'PrépaCampus — Continuez votre préparation à l’entretien Campus France',
+    subject: resolvedSubject,
     html,
   });
 }
