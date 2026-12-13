@@ -21,7 +21,7 @@ import {
   Edit3,
   RefreshCw,
   ShieldCheck,
-  AlertTriangle,
+  Trash2,
   LayoutDashboard,
   User,
   GraduationCap
@@ -30,7 +30,11 @@ import { AcademicProfileData } from '@/types/profile';
 import { InterviewTurn, InterviewStatus, JuryPersonality } from '@/types/interview';
 import { isTechnicalOrInvalidAnswer } from '@/lib/ai/validation';
 import { MobileMoneyModal } from '@/components/payments/MobileMoneyModal';
-import { createClient } from '@/lib/supabase/client';
+import {
+  hasLiveAudioTrack,
+  isStaleRecordingAttempt,
+  detachAndStopSpeechRecognition,
+} from '@/lib/audio/recordingState';
 
 /**
  * Détecte le meilleur type MIME audio supporté par le navigateur (Chrome, Safari, Firefox, Edge).
@@ -80,6 +84,42 @@ export function InterviewRoom() {
   const speechSafetyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const wakeLockRef = useRef<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const preloadedWarmupBlobRef = useRef<Blob | null>(null);
+  const recordingAttemptIdRef = useRef<number>(0);
+  const transcribeAbortControllerRef = useRef<AbortController | null>(null);
+  const speechRestartTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const draftClearedByUserRef = useRef<boolean>(false);
+
+  // Stoppe proprement toute capture audio / Web Speech / requête Whisper en cours sans laisser de callback fantôme
+  const stopActiveCaptures = useCallback(() => {
+    if (speechRestartTimeoutRef.current) {
+      clearTimeout(speechRestartTimeoutRef.current);
+      speechRestartTimeoutRef.current = null;
+    }
+
+    if (transcribeAbortControllerRef.current) {
+      try {
+        transcribeAbortControllerRef.current.abort();
+      } catch {}
+      transcribeAbortControllerRef.current = null;
+    }
+
+    if (speechRecognitionRef.current) {
+      detachAndStopSpeechRecognition(speechRecognitionRef.current, 'abort');
+      speechRecognitionRef.current = null;
+    }
+
+    if (mediaRecorderRef.current) {
+      const prevRecorder = mediaRecorderRef.current;
+      try {
+        prevRecorder.ondataavailable = null;
+        prevRecorder.onstop = null;
+        if (prevRecorder.state !== 'inactive') {
+          prevRecorder.stop();
+        }
+      } catch {}
+      mediaRecorderRef.current = null;
+    }
+  }, []);
 
   // Déverrouillage préventif de l'élément audio HTML5 sur geste utilisateur (iOS Safari & Chrome Android)
   const unlockMobileAudio = useCallback(() => {
@@ -473,6 +513,8 @@ export function InterviewRoom() {
 
     return () => {
       mounted = false;
+      isRecordingRef.current = false;
+      stopActiveCaptures();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         audioContextRef.current.close().catch(() => {});
@@ -484,7 +526,7 @@ export function InterviewRoom() {
         videoStreamRef.current.getTracks().forEach((t) => t.stop());
       }
     };
-  }, []);
+  }, [stopActiveCaptures]);
 
   // Décompte du chronomètre de 5 minutes (300 secondes) - Démarre exactement dès que l'IA commence à parler
   useEffect(() => {
@@ -548,9 +590,18 @@ export function InterviewRoom() {
     }
   }, [timeRemaining, status, turnsHistory, sessionId]);
 
-  // Démarrer l'enregistrement de l'étudiant
+  // Démarrer (ou redémarrer proprement) l'enregistrement de l'étudiant
   const startStudentRecording = useCallback(async () => {
+    unlockMobileAudio();
+    recordingAttemptIdRef.current += 1;
+    const currentAttemptId = recordingAttemptIdRef.current;
+    const hadPreviousSpeech = Boolean(speechRecognitionRef.current);
+
+    stopActiveCaptures();
+
     isRecordingRef.current = true;
+    draftClearedByUserRef.current = false;
+    setIsTextFallbackOpen(false);
     setStatus('STUDENT_RECORDING');
     setLiveTranscript('');
     setCandidateDraftAnswer('');
@@ -563,9 +614,14 @@ export function InterviewRoom() {
       audioContextRef.current.resume().catch(() => {});
     }
 
-    // Récupérer le flux audio si pas encore acquis (interaction mobile)
+    // Récupérer ou réactiver le flux audio si absent ou terminé ('ended')
     let activeStream = audioStreamRef.current;
-    if (!activeStream || activeStream.getAudioTracks().length === 0) {
+    if (!hasLiveAudioTrack(activeStream)) {
+      if (activeStream) {
+        try {
+          activeStream.getTracks().forEach((t) => t.stop());
+        } catch {}
+      }
       if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
         try {
           try {
@@ -575,8 +631,21 @@ export function InterviewRoom() {
           } catch {
             activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
           }
+          if (recordingAttemptIdRef.current !== currentAttemptId || !isRecordingRef.current) {
+            activeStream.getTracks().forEach((t) => t.stop());
+            return;
+          }
           audioStreamRef.current = activeStream;
           setHasMicrophonePermission(true);
+
+          if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+            try {
+              const source = audioContextRef.current.createMediaStreamSource(activeStream);
+              if (analyserRef.current) {
+                source.connect(analyserRef.current);
+              }
+            } catch {}
+          }
         } catch (streamErr) {
           console.warn('Impossible d’activer le micro :', streamErr);
           setHasMicrophonePermission(false);
@@ -585,10 +654,14 @@ export function InterviewRoom() {
       }
     }
 
+    if (recordingAttemptIdRef.current !== currentAttemptId || !isRecordingRef.current) {
+      return;
+    }
+
     // 1. Initialiser le MediaRecorder sur le flux audio PUR
-    if (activeStream && activeStream.getAudioTracks().length > 0) {
+    if (hasLiveAudioTrack(activeStream) && activeStream) {
       try {
-        const pureAudioStream = new MediaStream(activeStream.getAudioTracks());
+        const pureAudioStream = new MediaStream(activeStream.getAudioTracks().filter((t) => t.readyState === 'live'));
         const mimeType = getBestSupportedAudioMimeType();
         const options: MediaRecorderOptions = {
           mimeType: mimeType || undefined,
@@ -599,6 +672,7 @@ export function InterviewRoom() {
         mediaRecorderRef.current = recorder;
 
         recorder.ondataavailable = (event: BlobEvent) => {
+          if (recordingAttemptIdRef.current !== currentAttemptId) return;
           if (event.data && event.data.size > 0) {
             audioChunksRef.current.push(event.data);
           }
@@ -615,55 +689,79 @@ export function InterviewRoom() {
       }
     }
 
-    // 2. Transcription Web Speech en direct côté client (feedback visuel immédiat si disponible)
+    // 2. Transcription Web Speech en direct côté client (avec court délai après abort() sur Chrome)
     if (typeof window !== 'undefined') {
       const SpeechRecognition =
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition; // eslint-disable-line @typescript-eslint/no-explicit-any
 
       if (SpeechRecognition) {
-        try {
-          if (speechRecognitionRef.current) {
-            try {
-              speechRecognitionRef.current.abort();
-            } catch {}
+        const startRecognitionInstance = () => {
+          if (recordingAttemptIdRef.current !== currentAttemptId || !isRecordingRef.current) {
+            return;
           }
-
-          const recognition = new SpeechRecognition();
-          recognition.lang = 'fr-FR';
-          recognition.continuous = true;
-          recognition.interimResults = true;
-
-          recognition.onresult = (event: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
-            let transcript = '';
-            for (let i = 0; i < event.results.length; i++) {
-              transcript += event.results[i][0].transcript + ' ';
+          try {
+            if (speechRecognitionRef.current) {
+              detachAndStopSpeechRecognition(speechRecognitionRef.current, 'abort');
+              speechRecognitionRef.current = null;
             }
-            const clean = transcript.trim();
-            accumulatedTranscriptRef.current = clean;
-            setLiveTranscript(clean);
-          };
 
-          recognition.onerror = () => {
-            // Ignorer l'erreur non-bloquante de Web Speech
-          };
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'fr-FR';
+            recognition.continuous = true;
+            recognition.interimResults = true;
 
-          // Gestion des courtes pauses de réflexion : si le navigateur coupe après un silence, redémarrer tant que l'enregistrement est actif
-          recognition.onend = () => {
-            if (isRecordingRef.current) {
-              try {
-                recognition.start();
-              } catch {}
-            }
-          };
+            recognition.onresult = (event: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+              if (recordingAttemptIdRef.current !== currentAttemptId || !isRecordingRef.current) {
+                return;
+              }
+              let transcript = '';
+              for (let i = 0; i < event.results.length; i++) {
+                transcript += event.results[i][0].transcript + ' ';
+              }
+              const clean = transcript.trim();
+              accumulatedTranscriptRef.current = clean;
+              setLiveTranscript(clean);
+            };
 
-          recognition.start();
-          speechRecognitionRef.current = recognition;
-        } catch {
-          // Web Speech non disponible ou déjà actif
+            recognition.onerror = () => {
+              // Ignorer l'erreur non-bloquante de Web Speech (Whisper reste en filet de sécurité)
+            };
+
+            // Relancer proprement après une pause silencieuse tant que la même tentative est active
+            recognition.onend = () => {
+              if (recordingAttemptIdRef.current === currentAttemptId && isRecordingRef.current) {
+                speechRestartTimeoutRef.current = setTimeout(() => {
+                  if (recordingAttemptIdRef.current === currentAttemptId && isRecordingRef.current) {
+                    try {
+                      recognition.start();
+                    } catch {
+                      // Si l'instance ne peut pas être redémarrée, recréer une instance fraîche
+                      if (speechRecognitionRef.current === recognition) {
+                        speechRecognitionRef.current = null;
+                        startRecognitionInstance();
+                      }
+                    }
+                  }
+                }, 100);
+              }
+            };
+
+            speechRecognitionRef.current = recognition;
+            recognition.start();
+          } catch {
+            // Web Speech non disponible ou bloqué : MediaRecorder + Whisper prennent le relais
+          }
+        };
+
+        if (hadPreviousSpeech) {
+          // Laisser le temps à Chrome/Safari de libérer l'ancienne session Web Speech après abort()
+          speechRestartTimeoutRef.current = setTimeout(startRecognitionInstance, 150);
+        } else {
+          startRecognitionInstance();
         }
       }
     }
-  }, []);
+  }, [stopActiveCaptures, unlockMobileAudio]);
 
 
   // Fallback vocal local avec sélection d'une voix féminine française naturelle, posée et articulée
@@ -886,12 +984,19 @@ export function InterviewRoom() {
   // Arrêter l'enregistrement et transcrire la réponse pour vérification
   const handleStopRecordingAndTranscribe = async () => {
     unlockMobileAudio();
+    const attemptId = recordingAttemptIdRef.current;
     isRecordingRef.current = false;
-    // 1. Arrêter la reconnaissance vocale Web Speech
+    draftClearedByUserRef.current = false;
+
+    if (speechRestartTimeoutRef.current) {
+      clearTimeout(speechRestartTimeoutRef.current);
+      speechRestartTimeoutRef.current = null;
+    }
+
+    // 1. Arrêter proprement la reconnaissance vocale Web Speech en détachant ses callbacks
     if (speechRecognitionRef.current) {
-      try {
-        speechRecognitionRef.current.stop();
-      } catch {}
+      detachAndStopSpeechRecognition(speechRecognitionRef.current, 'stop');
+      speechRecognitionRef.current = null;
     }
 
     // Forcer la capture immédiate des données audio en tampon
@@ -901,7 +1006,7 @@ export function InterviewRoom() {
       } catch {}
     }
 
-    // 2. Attendre que le MediaRecorder termine et délivre tous les chunks (délai ultra-court pour fluidité maximale)
+    // 2. Attendre que le MediaRecorder termine et délivre tous les chunks
     let finalAudioBlob: Blob | null = null;
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -913,7 +1018,6 @@ export function InterviewRoom() {
             return;
           }
 
-          // Timeout de sécurité réduit à 350ms pour réactivité instantanée
           const timeoutId = setTimeout(() => {
             if (audioChunksRef.current.length > 0) {
               const mime = recorder.mimeType || 'audio/webm';
@@ -942,6 +1046,10 @@ export function InterviewRoom() {
       finalAudioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
     }
 
+    if (isStaleRecordingAttempt(attemptId, recordingAttemptIdRef.current, isRecordingRef.current)) {
+      return;
+    }
+
     // Récupérer le texte capté en direct par Web Speech
     const liveText = accumulatedTranscriptRef.current.trim() || liveTranscript.trim();
     let recognizedText = liveText;
@@ -955,8 +1063,10 @@ export function InterviewRoom() {
       setStatus('TRANSCRIBING');
     }
 
-    // 3. Envoyer l'audio à Whisper si disponible pour affiner
+    // 3. Envoyer l'audio à Whisper si disponible pour affiner (annulable si l'utilisateur clique sur Réenregistrer)
     if (finalAudioBlob && finalAudioBlob.size > 150) {
+      const abortCtrl = new AbortController();
+      transcribeAbortControllerRef.current = abortCtrl;
       try {
         const formData = new FormData();
         const extension = finalAudioBlob.type.includes('mp4') ? 'mp4' : 'webm';
@@ -968,25 +1078,41 @@ export function InterviewRoom() {
           transcribeRes = await fetch('/api/audio/transcribe', {
             method: 'POST',
             body: formData,
+            signal: abortCtrl.signal,
           });
-        } catch {
-          // En cas de micro-coupure réseau 3G/4G : tenter un second essai automatique
+        } catch (fetchErr) {
+          if (abortCtrl.signal.aborted || isStaleRecordingAttempt(attemptId, recordingAttemptIdRef.current, isRecordingRef.current)) {
+            return;
+          }
+          console.warn('Retrying transcription after transient error:', fetchErr);
           await new Promise((r) => setTimeout(r, 400));
+          if (abortCtrl.signal.aborted || isStaleRecordingAttempt(attemptId, recordingAttemptIdRef.current, isRecordingRef.current)) {
+            return;
+          }
           try {
             transcribeRes = await fetch('/api/audio/transcribe', {
               method: 'POST',
               body: formData,
+              signal: abortCtrl.signal,
             });
           } catch {}
         }
 
+        if (isStaleRecordingAttempt(attemptId, recordingAttemptIdRef.current, isRecordingRef.current)) {
+          return;
+        }
+
         if (transcribeRes && transcribeRes.ok) {
           const transData = await transcribeRes.json();
+          if (isStaleRecordingAttempt(attemptId, recordingAttemptIdRef.current, isRecordingRef.current)) {
+            return;
+          }
           if (transData.transcript && !isTechnicalOrInvalidAnswer(transData.transcript)) {
             recognizedText = transData.transcript.trim();
-            // Mettre à jour avec la transcription Whisper plus soignée
-            setCandidateDraftAnswer(recognizedText);
-            setErrorMessage(null);
+            if (!draftClearedByUserRef.current) {
+              setCandidateDraftAnswer(recognizedText);
+              setErrorMessage(null);
+            }
           }
         } else if (transcribeRes) {
           const errData = await transcribeRes.json().catch(() => null);
@@ -997,12 +1123,21 @@ export function InterviewRoom() {
           }
         }
       } catch (err) {
+        if (abortCtrl.signal.aborted) return;
         console.warn('[Transcription API Fallback]', err);
+      } finally {
+        if (transcribeAbortControllerRef.current === abortCtrl) {
+          transcribeAbortControllerRef.current = null;
+        }
       }
     }
 
-    // 4. Fallback si aucune parole n'a été captée
-    if (!recognizedText || isTechnicalOrInvalidAnswer(recognizedText)) {
+    if (isStaleRecordingAttempt(attemptId, recordingAttemptIdRef.current, isRecordingRef.current)) {
+      return;
+    }
+
+    // 4. Fallback si aucune parole n'a été captée (et si l'utilisateur n'a pas déjà vidé le champ volontairement)
+    if (!draftClearedByUserRef.current && (!recognizedText || isTechnicalOrInvalidAnswer(recognizedText))) {
       setCandidateDraftAnswer('');
       setErrorMessage(
         apiErrorMessage ||
@@ -1018,6 +1153,9 @@ export function InterviewRoom() {
   const handleSubmitConfirmedAnswer = async (finalText: string) => {
     // Déverrouillage audio immédiat sur l'action tactile de l'utilisateur
     unlockMobileAudio();
+    recordingAttemptIdRef.current += 1;
+    isRecordingRef.current = false;
+    stopActiveCaptures();
 
     // Verrou anti-double clic pour éviter toute question posée en double
     if (isSubmittingTurnRef.current) return;
@@ -1160,6 +1298,9 @@ export function InterviewRoom() {
   const handleTerminateInterview = async () => {
     // 1. Coupe absolument tout le son, la voix IA, le chronomètre et les périphériques
     stopAllAiSpeech();
+    recordingAttemptIdRef.current += 1;
+    isRecordingRef.current = false;
+    stopActiveCaptures();
     setIsTimerStarted(false);
 
     if (timerIntervalRef.current) {
@@ -1173,12 +1314,6 @@ export function InterviewRoom() {
     if (videoStreamRef.current) {
       videoStreamRef.current.getTracks().forEach((t) => t.stop());
       videoStreamRef.current = null;
-    }
-    if (speechRecognitionRef.current) {
-      try {
-        speechRecognitionRef.current.abort();
-      } catch {}
-      speechRecognitionRef.current = null;
     }
 
     // 2. Récupérer l'éventuelle réponse en cours de parole ou texte
@@ -2185,6 +2320,11 @@ export function InterviewRoom() {
                         <AlertCircle className="w-3.5 h-3.5" />
                         Délai de transcription dépassé — Saisissez votre réponse ci-dessous ou réenregistrez
                       </span>
+                    ) : draftClearedByUserRef.current ? (
+                      <span className="inline-flex items-center gap-1 text-cyan-300 font-medium">
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Réponse effacée — Cliquez sur « Réenregistrer » pour parler à nouveau ou saisissez votre texte
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
                         <AlertCircle className="w-3.5 h-3.5" />
@@ -2199,20 +2339,43 @@ export function InterviewRoom() {
                   <textarea
                     rows={3}
                     value={candidateDraftAnswer}
-                    onChange={(e) => setCandidateDraftAnswer(e.target.value)}
+                    onChange={(e) => {
+                      draftClearedByUserRef.current = e.target.value.trim().length === 0;
+                      setCandidateDraftAnswer(e.target.value);
+                    }}
                     className="w-full bg-slate-950/90 border border-cyan-500/40 focus:border-cyan-400 rounded-xl p-3 text-xs sm:text-sm text-white leading-relaxed focus:outline-none transition shadow-inner placeholder-slate-500"
                     placeholder="Votre réponse transcrite apparaît ici. Vous pouvez également la saisir ou la corriger directement au clavier..."
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={startStudentRecording}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      Réenregistrer
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!candidateDraftAnswer}
+                        onClick={() => {
+                          draftClearedByUserRef.current = true;
+                          accumulatedTranscriptRef.current = '';
+                          setCandidateDraftAnswer('');
+                          setLiveTranscript('');
+                          setErrorMessage(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Effacer
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void startStudentRecording();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-cyan-600/25 border border-cyan-500/40 text-cyan-200 text-xs font-semibold transition cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Réenregistrer
+                      </button>
+                    </div>
 
                     <button
                       type="button"
@@ -2351,9 +2514,16 @@ export function InterviewRoom() {
             {/* Actions de contrôle vocal pendant l'enregistrement */}
             {status === 'STUDENT_RECORDING' && !isTextFallbackOpen && (
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
-                <span className="text-[11px] text-slate-400 text-center sm:text-left">
-                  Prenez le temps d&apos;argumenter votre projet d&apos;études et professionnel.
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startStudentRecording();
+                  }}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-200 text-xs font-semibold transition active:scale-95 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Effacer et recommencer</span>
+                </button>
 
                 <button
                   type="button"
