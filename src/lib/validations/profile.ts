@@ -1,6 +1,59 @@
 import { z } from 'zod';
 
 /**
+ * Limites officielles partagées entre l'interface (compteurs + maxLength) et la validation Zod serveur.
+ */
+export const PROFILE_FIELD_LIMITS = {
+  studyParticularitiesMax: 500,
+  reasonsForProgramsMax: 2500,
+  reasonFranceMax: 2500,
+  professionalGoalMax: 2500,
+  strongSkillsMax: 1000,
+  weaknessesToWorkMax: 1000,
+  serializedWishesMax: 5000,
+} as const;
+
+const FIELD_LABELS_FR: Record<string, string> = {
+  countryResidence: 'Pays de résidence',
+  currentDiploma: 'Diplôme actuel',
+  fieldOfStudy: "Filière d'études",
+  currentInstitution: 'Établissement actuel',
+  studyParticularities: 'Précisions sur le parcours',
+  targetWishes: 'Formations et universités visées',
+  reasonsForPrograms: 'Motivation pour ces formations',
+  professionalGoal: 'Projet professionnel',
+  reasonFrance: 'Pourquoi choisir la France',
+  strongSkills: 'Compétences clés et expériences',
+  weaknessesToWork: 'Points à travailler',
+};
+
+/**
+ * Transforme une erreur Zod de profil en un message clair indiquant exactement le champ concerné.
+ */
+export function formatProfileValidationError(error: z.ZodError): {
+  message: string;
+  fieldErrors: Record<string, string>;
+} {
+  const fieldErrors: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const fieldKey = String(issue.path[0] || 'profile');
+    if (!fieldErrors[fieldKey]) {
+      fieldErrors[fieldKey] = issue.message;
+    }
+  }
+
+  const firstIssue = error.issues[0];
+  if (!firstIssue) {
+    return { message: 'Données de profil non conformes.', fieldErrors };
+  }
+
+  const key = String(firstIssue.path[0] || '');
+  const label = FIELD_LABELS_FR[key];
+  const message = label ? `${label} : ${firstIssue.message}` : firstIssue.message;
+  return { message, fieldErrors };
+}
+
+/**
  * Situation académique de l'étudiant.
  */
 export const AcademicStatusEnum = z.enum([
@@ -36,7 +89,10 @@ export const Step1Schema = z.object({
     .or(z.literal('')),
   studyParticularities: z
     .string()
-    .max(500, 'Les précisions sur le parcours ne doivent pas dépasser 500 caractères.')
+    .max(
+      PROFILE_FIELD_LIMITS.studyParticularitiesMax,
+      `Les précisions sur le parcours ne doivent pas dépasser ${PROFILE_FIELD_LIMITS.studyParticularitiesMax} caractères.`
+    )
     .optional()
     .or(z.literal('')),
 });
@@ -85,19 +141,22 @@ export const Step2Schema = z.object({
     .optional(),
   targetPrograms: z
     .string()
-    .max(1500, 'Texte trop long.')
+    .max(PROFILE_FIELD_LIMITS.serializedWishesMax, 'Texte des formations trop long.')
     .optional()
     .default(''),
   targetInstitutions: z
     .string()
-    .max(1500, 'Texte trop long.')
+    .max(PROFILE_FIELD_LIMITS.serializedWishesMax, 'Texte des établissements trop long.')
     .optional()
     .default(''),
   reasonsForPrograms: z
     .string()
     .trim()
     .min(3, 'Veuillez expliquer brièvement vos choix de formations.')
-    .max(1500, 'Explication trop longue (maximum 1500 caractères).')
+    .max(
+      PROFILE_FIELD_LIMITS.reasonsForProgramsMax,
+      `Votre explication dépasse la limite autorisée (${PROFILE_FIELD_LIMITS.reasonsForProgramsMax} caractères maximum).`
+    )
     .optional()
     .or(z.literal('')),
 });
@@ -110,15 +169,24 @@ export const Step3Schema = z.object({
     .string()
     .trim()
     .min(3, 'Expliquez brièvement vos motivations pour poursuivre vos études en France.')
-    .max(1500, 'Motivations trop longues (maximum 1500 caractères).'),
+    .max(
+      PROFILE_FIELD_LIMITS.reasonFranceMax,
+      `Vos motivations pour la France dépassent ${PROFILE_FIELD_LIMITS.reasonFranceMax} caractères.`
+    ),
   professionalGoal: z
     .string()
     .trim()
     .min(3, 'Décrivez le métier visé ou votre projet de carrière après l\'obtention de votre diplôme.')
-    .max(1500, 'Projet professionnel trop long (maximum 1500 caractères).'),
+    .max(
+      PROFILE_FIELD_LIMITS.professionalGoalMax,
+      `Votre projet professionnel dépasse ${PROFILE_FIELD_LIMITS.professionalGoalMax} caractères.`
+    ),
   strongSkills: z
     .string()
-    .max(1000, 'Les compétences et expériences ne doivent pas dépasser 1000 caractères.')
+    .max(
+      PROFILE_FIELD_LIMITS.strongSkillsMax,
+      `Les compétences et expériences ne doivent pas dépasser ${PROFILE_FIELD_LIMITS.strongSkillsMax} caractères.`
+    )
     .optional()
     .or(z.literal('')),
 });
@@ -129,7 +197,10 @@ export const Step3Schema = z.object({
 export const Step4Schema = z.object({
   weaknessesToWork: z
     .string()
-    .max(500, 'Remarques trop longues.')
+    .max(
+      PROFILE_FIELD_LIMITS.weaknessesToWorkMax,
+      `Ce champ ne doit pas dépasser ${PROFILE_FIELD_LIMITS.weaknessesToWorkMax} caractères.`
+    )
     .optional()
     .or(z.literal('')),
 });

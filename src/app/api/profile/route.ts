@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { CompleteAcademicProfileSchema, DraftAcademicProfileSchema } from '@/lib/validations/profile';
+import {
+  CompleteAcademicProfileSchema,
+  DraftAcademicProfileSchema,
+  formatProfileValidationError,
+} from '@/lib/validations/profile';
 import { TIMEOUTS, createTimeoutSignal } from '@/config/timeouts';
 import { AcademicProfileData, TargetWish } from '@/types/profile';
 
@@ -153,9 +157,11 @@ export async function POST(request: NextRequest) {
 
     if (!validationResult.success) {
       cleanup();
+      const formatted = formatProfileValidationError(validationResult.error);
       return NextResponse.json(
         {
-          error: 'Données de profil non conformes.',
+          error: formatted.message,
+          fieldErrors: formatted.fieldErrors,
           details: validationResult.error.format(),
         },
         { status: 400 }

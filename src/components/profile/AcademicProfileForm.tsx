@@ -18,12 +18,7 @@ import { AcademicProfileData, ProfileStep, TargetWish, MAX_TARGET_WISHES } from 
 import { createEmptyWish, wishesToSerializedText, parseLegacyOrStoredWishes } from '@/lib/profile/wishes';
 import { ProfileStepIndicator } from './ProfileStepIndicator';
 import { SmartSpellingAssistant } from './SmartSpellingAssistant';
-import { 
-  Step1Schema, 
-  Step3Schema, 
-  Step4Schema, 
-  CompleteAcademicProfileSchema 
-} from '@/lib/validations/profile';
+import { PROFILE_FIELD_LIMITS } from '@/lib/validations/profile';
 import { useLanguage } from '@/lib/i18n/LanguageContext';
 
 const INITIAL_PROFILE: AcademicProfileData = {
@@ -170,6 +165,9 @@ export function AcademicProfileForm() {
         if (field.length < 2) {
           stepErrors.fieldOfStudy = "Veuillez préciser votre filière d'études (au moins 2 caractères).";
         }
+        if ((data.studyParticularities || '').length > PROFILE_FIELD_LIMITS.studyParticularitiesMax) {
+          stepErrors.studyParticularities = `Précisions trop longues (${(data.studyParticularities || '').length}/${PROFILE_FIELD_LIMITS.studyParticularitiesMax} caractères max).`;
+        }
         break;
       }
       case 2: {
@@ -204,24 +202,38 @@ export function AcademicProfileForm() {
         const reasons = (data.reasonsForPrograms || data.reasonFrance || '').trim();
         if (!reasons || reasons.length < 3) {
           stepErrors.reasonsForPrograms = 'Veuillez expliquer brièvement vos choix de formations.';
+        } else if (reasons.length > PROFILE_FIELD_LIMITS.reasonsForProgramsMax) {
+          stepErrors.reasonsForPrograms = `Votre motivation dépasse la limite de ${PROFILE_FIELD_LIMITS.reasonsForProgramsMax} caractères (actuellement ${reasons.length}). Raccourcissez légèrement votre texte.`;
         }
         break;
       }
       case 3: {
         const goal = (data.professionalGoal || '').trim();
         const reason = (data.reasonFrance || data.reasonsForPrograms || '').trim();
+        const skills = data.strongSkills || '';
 
         if (goal.length < 3) {
           stepErrors.professionalGoal = 'Veuillez préciser votre projet professionnel ou le métier visé.';
+        } else if (goal.length > PROFILE_FIELD_LIMITS.professionalGoalMax) {
+          stepErrors.professionalGoal = `Votre projet professionnel dépasse ${PROFILE_FIELD_LIMITS.professionalGoalMax} caractères (actuellement ${goal.length}).`;
         }
         if (reason.length < 3) {
           stepErrors.reasonFrance = 'Veuillez expliquer vos motivations pour étudier en France.';
+        } else if (reason.length > PROFILE_FIELD_LIMITS.reasonFranceMax) {
+          stepErrors.reasonFrance = `Vos motivations pour la France dépassent ${PROFILE_FIELD_LIMITS.reasonFranceMax} caractères (actuellement ${reason.length}).`;
+        }
+        if (skills.length > PROFILE_FIELD_LIMITS.strongSkillsMax) {
+          stepErrors.strongSkills = `Les compétences clés dépassent ${PROFILE_FIELD_LIMITS.strongSkillsMax} caractères (actuellement ${skills.length}).`;
         }
         break;
       }
-      case 4:
-        // L'auto-évaluation à l'étape 4 est optionnelle
+      case 4: {
+        const weaknesses = data.weaknessesToWork || '';
+        if (weaknesses.length > PROFILE_FIELD_LIMITS.weaknessesToWorkMax) {
+          stepErrors.weaknessesToWork = `Ce champ dépasse ${PROFILE_FIELD_LIMITS.weaknessesToWorkMax} caractères (actuellement ${weaknesses.length}).`;
+        }
         break;
+      }
     }
 
     return stepErrors;
@@ -483,10 +495,9 @@ export function AcademicProfileForm() {
     setIsSaving(true);
     setSaveStatus({ type: null, message: '' });
 
-    // Conserver localement le profil complet pour garantir la pérennité immédiate
+    // Conserver localement le brouillon en cours avant soumission serveur
     try {
       localStorage.setItem('campus_france_profile_draft', JSON.stringify(dataToSave));
-      localStorage.setItem('campus_france_profile_completed', 'true');
     } catch {
       // Ignorer erreur localStorage
     }
@@ -501,11 +512,15 @@ export function AcademicProfileForm() {
       const data = await response.json();
 
       if (!response.ok) {
+        if (data?.fieldErrors && typeof data.fieldErrors === 'object') {
+          setErrors((prev) => ({ ...prev, ...data.fieldErrors }));
+        }
         setSaveStatus({
           type: 'error',
           message: data.error || "Échec de l'enregistrement sur le serveur. Vos informations restent conservées ci-dessous, veuillez réessayer.",
         });
         setIsSaving(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
@@ -900,6 +915,7 @@ export function AcademicProfileForm() {
               </label>
               <textarea
                 rows={4}
+                maxLength={PROFILE_FIELD_LIMITS.reasonsForProgramsMax}
                 placeholder="Précisez les matières clés, les modules de spécialisation ou les laboratoires de recherche qui justifient votre choix..."
                 value={formData.reasonsForPrograms}
                 onChange={(e) => handleInputChange('reasonsForPrograms', e.target.value)}
@@ -912,9 +928,19 @@ export function AcademicProfileForm() {
                 text={formData.reasonsForPrograms}
                 onApplyCorrection={(corrected) => handleInputChange('reasonsForPrograms', corrected)}
               />
-              <div className="flex justify-between items-center text-xs text-slate-500 mt-1">
-                <span>Motivation synthétique et précise</span>
-                <span>{formData.reasonsForPrograms.length}/1000</span>
+              <div className="flex justify-between items-center text-xs mt-1">
+                <span className="text-slate-500">Motivation synthétique et précise</span>
+                <span
+                  className={
+                    formData.reasonsForPrograms.length > PROFILE_FIELD_LIMITS.reasonsForProgramsMax
+                      ? 'text-rose-400 font-bold'
+                      : formData.reasonsForPrograms.length >= PROFILE_FIELD_LIMITS.reasonsForProgramsMax * 0.9
+                        ? 'text-amber-400 font-semibold'
+                        : 'text-slate-500'
+                  }
+                >
+                  {formData.reasonsForPrograms.length}/{PROFILE_FIELD_LIMITS.reasonsForProgramsMax}
+                </span>
               </div>
               {errors.reasonsForPrograms && (
                 <p className="text-xs text-rose-400 mt-1.5 flex items-center gap-1">
@@ -945,6 +971,7 @@ export function AcademicProfileForm() {
                 </p>
                 <textarea
                   rows={3}
+                  maxLength={PROFILE_FIELD_LIMITS.professionalGoalMax}
                   placeholder="Ex : Je souhaite devenir Ingénieur Cloud / DevOps dans le secteur bancaire ou des télécoms. À court terme après l'obtention de mon diplôme, je vise un poste d'administrateur infrastructure pour automatiser les déploiements, avec pour objectif d'évoluer vers le conseil en architecture logicielle."
                   value={formData.professionalGoal}
                   onChange={(e) => handleInputChange('professionalGoal', e.target.value)}
@@ -957,9 +984,19 @@ export function AcademicProfileForm() {
                   text={formData.professionalGoal}
                   onApplyCorrection={(corrected) => handleInputChange('professionalGoal', corrected)}
                 />
-                <div className="flex justify-between items-center text-xs text-slate-500 mt-1">
-                  <span>Métier, fonction ou spécialisation visée</span>
-                  <span>{formData.professionalGoal.length}/1000</span>
+                <div className="flex justify-between items-center text-xs mt-1">
+                  <span className="text-slate-500">Métier, fonction ou spécialisation visée</span>
+                  <span
+                    className={
+                      formData.professionalGoal.length > PROFILE_FIELD_LIMITS.professionalGoalMax
+                        ? 'text-rose-400 font-bold'
+                        : formData.professionalGoal.length >= PROFILE_FIELD_LIMITS.professionalGoalMax * 0.9
+                          ? 'text-amber-400 font-semibold'
+                          : 'text-slate-500'
+                    }
+                  >
+                    {formData.professionalGoal.length}/{PROFILE_FIELD_LIMITS.professionalGoalMax}
+                  </span>
                 </div>
                 {errors.professionalGoal && (
                   <p className="text-xs text-rose-400 mt-1.5 flex items-center gap-1">
@@ -977,6 +1014,7 @@ export function AcademicProfileForm() {
                 </p>
                 <textarea
                   rows={3}
+                  maxLength={PROFILE_FIELD_LIMITS.reasonFranceMax}
                   placeholder="Ex : La France dispose d'un écosystème de formation d'excellence dans mon domaine, associant des cours théoriques pointus, des travaux pratiques sur des technologies récentes et des opportunités d'alternance en entreprise. Ce cadre me permettra d'acquérir une méthode de travail et une expertise reconnue internationalement."
                   value={formData.reasonFrance}
                   onChange={(e) => handleInputChange('reasonFrance', e.target.value)}
@@ -989,9 +1027,19 @@ export function AcademicProfileForm() {
                   text={formData.reasonFrance}
                   onApplyCorrection={(corrected) => handleInputChange('reasonFrance', corrected)}
                 />
-                <div className="flex justify-between items-center text-xs text-slate-500 mt-1">
-                  <span>Raisons de la mobilité en France</span>
-                  <span>{formData.reasonFrance.length}/1000</span>
+                <div className="flex justify-between items-center text-xs mt-1">
+                  <span className="text-slate-500">Raisons de la mobilité en France</span>
+                  <span
+                    className={
+                      formData.reasonFrance.length > PROFILE_FIELD_LIMITS.reasonFranceMax
+                        ? 'text-rose-400 font-bold'
+                        : formData.reasonFrance.length >= PROFILE_FIELD_LIMITS.reasonFranceMax * 0.9
+                          ? 'text-amber-400 font-semibold'
+                          : 'text-slate-500'
+                    }
+                  >
+                    {formData.reasonFrance.length}/{PROFILE_FIELD_LIMITS.reasonFranceMax}
+                  </span>
                 </div>
                 {errors.reasonFrance && (
                   <p className="text-xs text-rose-400 mt-1.5 flex items-center gap-1">
@@ -1006,7 +1054,7 @@ export function AcademicProfileForm() {
                     Compétences clés, expériences et atouts personnels <span className="text-slate-500 font-normal">(Optionnel)</span>
                   </label>
                   <span className="text-[11px] text-slate-500">
-                    {(formData.strongSkills || '').length}/500 caractères
+                    {(formData.strongSkills || '').length}/{PROFILE_FIELD_LIMITS.strongSkillsMax} caractères
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 mb-2">
@@ -1014,7 +1062,7 @@ export function AcademicProfileForm() {
                 </p>
                 <textarea
                   rows={3}
-                  maxLength={500}
+                  maxLength={PROFILE_FIELD_LIMITS.strongSkillsMax}
                   placeholder="Ex : Stage de 3 mois en développement Python/Django chez Orange ; Certification AWS Cloud Practitioner ; Réalisation d'une application de gestion en React ; Membre actif du club informatique universitaire."
                   value={formData.strongSkills || ''}
                   onChange={(e) => handleInputChange('strongSkills', e.target.value)}
@@ -1051,11 +1099,17 @@ export function AcademicProfileForm() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Quels points souhaitez-vous particulièrement travailler ? (Optionnel)
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-slate-300">
+                  Quels points souhaitez-vous particulièrement travailler ? (Optionnel)
+                </label>
+                <span className="text-[11px] text-slate-500">
+                  {(formData.weaknessesToWork || '').length}/{PROFILE_FIELD_LIMITS.weaknessesToWorkMax} caractères
+                </span>
+              </div>
               <textarea
                 rows={4}
+                maxLength={PROFILE_FIELD_LIMITS.weaknessesToWorkMax}
                 placeholder="Ex : Questions que vous redoutez, difficultés à justifier votre parcours ou une réorientation, manque de confiance à l'oral, présentation synthétique de votre projet professionnel..."
                 value={formData.weaknessesToWork || ''}
                 onChange={(e) => handleInputChange('weaknessesToWork', e.target.value)}
@@ -1068,6 +1122,11 @@ export function AcademicProfileForm() {
                 text={formData.weaknessesToWork || ''}
                 onApplyCorrection={(corrected) => handleInputChange('weaknessesToWork', corrected)}
               />
+              {errors.weaknessesToWork && (
+                <p className="text-xs text-rose-400 mt-1.5 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5" /> {errors.weaknessesToWork}
+                </p>
+              )}
               <p className="text-[11px] text-slate-400 mt-1">
                 L&apos;IA prendra en compte ces indications pour orienter ses questions sans vous pénaliser.
               </p>
